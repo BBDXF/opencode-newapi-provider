@@ -25,9 +25,12 @@ jobs:
           npm run typecheck
           npm run build
 
-      - name: Package dist
+      - name: Package plugin
         run: |
-          tar -czf opencode-newapi-provider-${{ github.ref_name }}.tar.gz dist
+          tar -czf opencode-newapi-provider-${{ github.ref_name }}.tar.gz \
+            -C "${{ github.workspace }}" \
+            --transform 's|^|opencode-newapi-provider/|' \
+            package.json README.md src dist
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

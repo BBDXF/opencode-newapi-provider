@@ -29,12 +29,23 @@ OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用�
 
 ```bash
 mkdir -p ~/.config/opencode/.opencode/plugins
-# 方式一：克隆公开仓库（推荐，便于升级）
+
+# ── 方式一：克隆公开仓库（推荐，便于升级）────────────────
 git clone https://github.com/BBDXF/opencode-newapi-provider.git
+cd opencode-newapi-provider
+npm install
+npm run build                 # 生成 dist/
+cd ..
 ln -s "$PWD/opencode-newapi-provider" ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
 
-# 方式二：把本地已有的插件目录链接过去
-ln -s /path/to/opencode-newapi-provider ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
+# ── 方式二：从 GitHub Release 下载构建产物（免编译）────────
+# 到 https://github.com/BBDXF/opencode-newapi-provider/releases 下载
+# opencode-newapi-provider-vX.Y.Z.tar.gz（已含 package.json + dist/ 构建产物），解压后链接：
+tar -xzf opencode-newapi-provider-v0.1.0.tar.gz     # 得到 opencode-newapi-provider/ 完整插件目录
+ln -s "$PWD/opencode-newapi-provider" ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
+
+# ── 方式三：把本地已有的插件目录链接过去 ────────────────
+# ln -s /path/to/opencode-newapi-provider ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
 ```
 
 > 全局目录是 `~/.config/opencode/`；若用 `opencode serve` 起服务，插件放

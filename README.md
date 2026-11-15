@@ -1,0 +1,100 @@
+# opencode-newapi-provider
+
+OpenCode 插件：从 **New API / One API** 站点，把你选中的 **account + token** 动态导入为
+OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用（在 `/models` 里可见、可选用）。
+
+它是对 `newapi-provider.sh` 脚本的原生插件化移植，参考了
+[opencode-models-discovery](https://github.com/yuhp/opencode-models-discovery) 与
+[opencode-dynamic-custom-providers](https://github.com/b3nw/opencode-dynamic-custom-providers) 的插件模式。
+
+## 特性
+
+- **交互式选择**：TUI 命令里用对话框挑账户 → 挑 token → 挑模型（或一键全部导入）。
+- **动态注册**：选定后通过 `ctx.provider.transform` 把 provider 实时注册进 OpenCode，
+  模型立刻出现在 `/models`，无需手改 `opencode.json`。
+- **自动解析打码 key**：用账户的 system access token 通过管理接口把打码的 `sk-***` 还原成完整 key。
+- **模型前缀**：模型名带 `[账户名]` 前缀，方便区分来源。
+- **持久化**：已导入的 provider 存入 OpenCode storage，重启后自动恢复。
+- **移除**：`/newapi-remove` 命令删除已导入的 provider。
+
+## 安装
+
+插件是本地目录插件，把整个目录放到项目或全局的 `.opencode/plugins/` 下即可自动加载：
+
+```bash
+mkdir -p ~/.config/opencode/.opencode/plugins
+ln -s /path/to/opencode-newapi-provider ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
+```
+
+> 全局目录是 `~/.config/opencode/`；若用 `opencode serve` 起服务，插件放
+> 到服务所在项目根目录的 `.opencode/plugins/` 下。
+
+然后 `/reload`（或重启），输入 `/newapi` 开始导入。
+
+### 编译（可选）
+
+本地目录插件可直接加载 `src/*.ts`/`dist/*.js`。若要发布 npm，先构建：
+
+```bash
+npm install
+npm run build
+```
+
+构建产物在 `dist/`，`package.json` 的 `exports` 指向 `dist/*.js`。
+
+## 账户配置
+
+默认读取 `~/.config/newapi-accounts.json`（与 `newapi-provider.sh` 相同），可用插件
+`options.accountsFile` 覆盖。格式：
+
+```json
+{
+  "accounts": [
+    { "name": "wzw", "url": "https://wzw.pp.ua", "user": "10420", "token": "sk-xxxx" }
+  ]
+}
+```
+
+- `name`：账户名（作为 provider id 前缀和模型前缀）
+- `url`：站点地址（可带 `/v1`，插件会自动规整）
+- `user`：可选，New API 用户 ID（管理接口 `New-Api-User` 头）
+- `token`：账户的 **system access token**（管理接口用，不是普通 sk-key）
+
+## 使用
+
+### `/newapi` —— 导入
+
+1. 选账户（多个账户时）
+2. 选 token（列表来自 `GET /api/token/`，自动过滤禁用项）
+3. 选模型：
+   - **全部导入**：一次导入该 token 的全部可用模型
+   - **逐个挑选**：反复弹出带搜索的对话框，回车加入，Esc 完成
+4. 完成后 toast 提示 `已导入 <providerID>：N/M 个模型`，在 `/models` 里即可选用。
+
+### `/newapi-remove` —— 移除
+
+列出已导入的 provider，选择并确认后移除。
+
+## 工作原理
+
+| 步骤 | 实现 |
+|------|------|
+| 列账户 | 读 `~/.config/newapi-accounts.json` |
+| 列 token | `GET {site}/api/token/`，头 `Authorization: {access_token}` + 可选 `New-Api-User` |
+| 还原 key | `GET {site}/api/token/{id}/key`，拼 `sk-` 前缀 |
+| 列模型 | `GET {site}/v1/models`，头 `Authorization: Bearer {sk-key}` |
+| 注册 | `ctx.provider.transform` → `editor.add({ info, models })`，包用 `@opencode/ai/providers/openai-compatible` |
+| 持久化 | `ctx.storage.set("providers", …)`，`setup()` 时 `restore()` 重放 |
+
+Provider 命名规则（与脚本一致）：`<账户>-newapi-<token名>`，显示名 `NewApi - <站点> <token名>`。
+
+## 限制
+
+- 运行时通过 `ctx.provider.transform` 注册的 provider 不写入 `opencode.json`，
+  而是存于 OpenCode storage；移除用 `/newapi-remove`。
+- 模型元数据（上下文窗口、成本等）沿用默认值；如需更精确信息可再对 models.dev 做富化。
+- 依赖 OpenCode v2 的插件与 TUI API（`@opencode/plugin`）。
+
+## License
+
+MIT

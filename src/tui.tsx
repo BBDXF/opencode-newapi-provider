@@ -4,6 +4,12 @@ import type { Account, TokenInfo } from "./rpc"
 
 const DEFAULT_ACCOUNTS_FILE = `${process.env.HOME ?? "/home/" + (process.env.USER ?? "user")}/.config/newapi-accounts.json`
 
+/** Strip a trailing `/v1`, then the scheme + leading host segment. */
+function siteHost(url: string): string {
+  const base = url.replace(/\/+$/, "").replace(/\/v1$/, "")
+  return base.replace(/^[a-z]+:\/\//i, "").replace(/^([^./]+).*$/i, "$1")
+}
+
 export default Plugin.define({
   id: "opencode-newapi-provider.tui",
   setup(context) {
@@ -20,7 +26,7 @@ export default Plugin.define({
     }
 
     const pickAccount = async (): Promise<Account | undefined> => {
-      const list = await accounts()
+      const list = (await accounts()).filter((a) => a.type !== "openai")
       if (list.length === 0) {
         context.ui.toast.show({
           title: "NewAPI",
@@ -67,14 +73,51 @@ export default Plugin.define({
     }
 
     const runImport = async () => {
-      const account = await pickAccount()
-      if (!account) return
-      const token = await pickToken(account)
-      if (!token) return
+      const kind = await context.ui.dialog.select({
+        title: "导入 provider",
+        placeholder: "选择账户类型…",
+        options: [
+          { title: "New API 站点账户（access token）", value: "newapi" },
+          { title: "OpenAI 兼容地址（url + sk-key）", value: "openai" },
+        ],
+      })
+      if (!kind) return
+
+      let account: Account
+      let tokenName: string
+      let tokenID: string | undefined
+      let listModelsArgs: { account: Account; tokenID?: string }
+
+      if (kind === "openai") {
+        const url = await context.ui.dialog.prompt({
+          title: "基础 URL（OpenAI 兼容，可带 /v1）",
+          placeholder: "https://api.example.com/v1",
+        })
+        if (!url) return
+        const key = await context.ui.dialog.prompt({ title: "API Key", placeholder: "sk-..." })
+        if (!key) return
+        let displayName = await context.ui.dialog.prompt({ title: "显示名称（自定义 provider 名）", placeholder: "my-direct" })
+        if (!displayName) {
+          displayName = siteHost(url)
+        }
+        account = { name: displayName, url, token: key, type: "openai" }
+        tokenName = displayName
+        tokenID = undefined
+        listModelsArgs = { account }
+      } else {
+        const picked = await pickAccount()
+        if (!picked) return
+        account = picked
+        const token = await pickToken(account)
+        if (!token) return
+        tokenName = token.name
+        tokenID = token.id
+        listModelsArgs = { account, tokenID }
+      }
 
       let models: { id: string; name?: string }[] = []
       try {
-        models = ((await rpc.listModels({ account, tokenID: token.id })) as unknown as { models: { id: string; name?: string }[] }).models
+        models = ((await rpc.listModels(listModelsArgs)) as unknown as { models: { id: string; name?: string }[] }).models
       } catch (err) {
         context.ui.toast.show({ title: "NewAPI", message: `拉取模型失败: ${(err as Error).message}`, variant: "error" })
         return
@@ -85,7 +128,7 @@ export default Plugin.define({
       }
 
       const importAll = await context.ui.dialog.confirm({
-        title: `导入模型（${account.name} / ${token.name}）`,
+        title: `导入模型（${account.name} / ${tokenName}）`,
         message: `该 token 共有 ${models.length} 个可用模型。\n选择“全部导入”可直接使用全部；\n也可以逐个挑选。`,
         label: { confirm: "全部导入", cancel: "逐个挑选" },
       })
@@ -119,7 +162,7 @@ export default Plugin.define({
       }
 
       try {
-        const result = (await rpc.register({ account, tokenID: token.id, modelIDs })) as unknown as { providerID: string; modelCount: number; total: number }
+        const result = (await rpc.register({ account, tokenID, modelIDs })) as unknown as { providerID: string; modelCount: number; total: number }
         context.ui.toast.show({
           title: "NewAPI",
           message: `已导入 ${result.providerID}：${result.modelCount}/${result.total} 个模型`,
@@ -166,7 +209,7 @@ export default Plugin.define({
       commands: [
         {
           id: "newapi.import",
-          title: "New API: 导入 token 为 provider",
+          title: "New API / OpenAI 兼容: 导入 provider",
           group: "New API",
           slash: { name: "newapi", aliases: ["newapi-import"] },
           suggested: true,

@@ -1,5 +1,9 @@
 # opencode-newapi-provider
 
+[![CI](https://github.com/BBDXF/opencode-newapi-provider/actions/workflows/ci.yml/badge.svg)](https://github.com/BBDXF/opencode-newapi-provider/actions/workflows/ci.yml)
+
+An OpenCode v2 plugin that dynamically imports providers from your New API / One API accounts, making their models immediately available in `/models`. It also supports importing any direct OpenAI-compatible endpoint — a base `url` plus an `sk-key` with a custom display name — via TUI commands. Import and manage everything interactively with `/newapi`, and remove providers with `/newapi-remove`.
+
 OpenCode 插件：从 **New API / One API** 站点，把你选中的 **account + token** 动态导入为
 OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用（在 `/models` 里可见、可选用）。
 
@@ -16,6 +20,8 @@ OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用�
 - **模型前缀**：模型名带 `[账户名]` 前缀，方便区分来源。
 - **持久化**：已导入的 provider 存入 OpenCode storage，重启后自动恢复。
 - **移除**：`/newapi-remove` 命令删除已导入的 provider。
+- **直接 OpenAI 兼容 provider**：`/newapi` 里可选「OpenAI 兼容地址（url + sk-key）」，直接导入
+  任意 OpenAI 兼容端点，无需 New API 管理接口。
 
 ## 安装
 
@@ -23,6 +29,11 @@ OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用�
 
 ```bash
 mkdir -p ~/.config/opencode/.opencode/plugins
+# 方式一：克隆公开仓库（推荐，便于升级）
+git clone https://github.com/BBDXF/opencode-newapi-provider.git
+ln -s "$PWD/opencode-newapi-provider" ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
+
+# 方式二：把本地已有的插件目录链接过去
 ln -s /path/to/opencode-newapi-provider ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
 ```
 
@@ -59,13 +70,32 @@ npm run build
 - `url`：站点地址（可带 `/v1`，插件会自动规整）
 - `user`：可选，New API 用户 ID（管理接口 `New-Api-User` 头）
 - `token`：账户的 **system access token**（管理接口用，不是普通 sk-key）
+- `type`：可选，`"newapi"`（默认）或 `"openai"`（见下）
+
+### `type: "openai"` 直接 provider
+
+当 `type` 为 `"openai"` 时，该「账户」就是一个直接的 OpenAI 兼容 provider：
+`token` 是普通的 `sk-...` 密钥（不再走 New API 管理接口），`url` 是 OpenAI 兼容基础地址，
+`name` 直接作为 provider 显示名。
+
+```json
+{
+  "accounts": [
+    { "type": "openai", "name": "my-direct", "url": "https://api.example.com/v1", "token": "sk-xxxx" }
+  ]
+}
+```
+
+> 若省略 `type`，按 `"newapi"` 处理，保持向后兼容。
 
 ## 使用
 
 ### `/newapi` —— 导入
 
-1. 选账户（多个账户时）
-2. 选 token（列表来自 `GET /api/token/`，自动过滤禁用项）
+1. 选导入类型：
+   - **New API 站点账户（access token）**：走下面的 New API 管理接口流程
+   - **OpenAI 兼容地址（url + sk-key）**：输入基础 URL、API Key、显示名称后直接导入
+2. （New API 类型）选账户（多个账户时），再选 token（列表来自 `GET /api/token/`，自动过滤禁用项）
 3. 选模型：
    - **全部导入**：一次导入该 token 的全部可用模型
    - **逐个挑选**：反复弹出带搜索的对话框，回车加入，Esc 完成
@@ -87,6 +117,7 @@ npm run build
 | 持久化 | `ctx.storage.set("providers", …)`，`setup()` 时 `restore()` 重放 |
 
 Provider 命名规则（与脚本一致）：`<账户>-newapi-<token名>`，显示名 `NewApi - <站点> <token名>`。
+直接 provider（`type: "openai"`）命名规则：`<name>-direct`，显示名直接采用 `name`。
 
 ## 限制
 
@@ -94,6 +125,7 @@ Provider 命名规则（与脚本一致）：`<账户>-newapi-<token名>`，显�
   而是存于 OpenCode storage；移除用 `/newapi-remove`。
 - 模型元数据（上下文窗口、成本等）沿用默认值；如需更精确信息可再对 models.dev 做富化。
 - 依赖 OpenCode v2 的插件与 TUI API（`@opencode/plugin`）。
+- 直接 provider 不走 New API 管理接口，因此不能从管理 API 拉取/还原 token；需直接提供完整的 `sk-` 密钥。
 
 ## License
 

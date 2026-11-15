@@ -9,6 +9,8 @@ export interface Account {
   readonly url: string
   readonly user?: string
   readonly token: string
+  /** "newapi" (default): token is a New API system access token; "openai": direct OpenAI-compatible provider. */
+  readonly type?: "newapi" | "openai"
 }
 
 /** A token as returned by the New API management API (`GET /api/token/`). */
@@ -35,12 +37,12 @@ export interface ListTokensInput {
 
 export interface ListModelsInput {
   readonly account: Account
-  readonly tokenID: string
+  readonly tokenID?: string
 }
 
 export interface RegisterInput {
   readonly account: Account
-  readonly tokenID: string
+  readonly tokenID?: string
   /** When null, every available model is imported. */
   readonly modelIDs: readonly string[] | null
 }
@@ -100,6 +102,7 @@ export const NewApiRPC = Rpc.define({
             url: { type: "string" },
             user: { type: "string" },
             token: { type: "string" },
+            type: { enum: ["newapi", "openai"] },
           },
           required: ["name", "url", "token"],
           additionalProperties: false,
@@ -117,6 +120,7 @@ export const NewApiRPC = Rpc.define({
               url: { type: "string" },
               user: { type: "string" },
               token: { type: "string" },
+              type: { enum: ["newapi", "openai"] },
             },
             required: ["name", "url", "token"],
             additionalProperties: false,
@@ -158,13 +162,14 @@ export const NewApiRPC = Rpc.define({
               url: { type: "string" },
               user: { type: "string" },
               token: { type: "string" },
+              type: { enum: ["newapi", "openai"] },
             },
             required: ["name", "url", "token"],
             additionalProperties: false,
           },
           tokenID: { type: "string" },
         },
-        required: ["account", "tokenID"],
+        required: ["account"],
         additionalProperties: false,
       },
       output: {
@@ -198,6 +203,7 @@ export const NewApiRPC = Rpc.define({
               url: { type: "string" },
               user: { type: "string" },
               token: { type: "string" },
+              type: { enum: ["newapi", "openai"] },
             },
             required: ["name", "url", "token"],
             additionalProperties: false,
@@ -205,7 +211,7 @@ export const NewApiRPC = Rpc.define({
           tokenID: { type: "string" },
           modelIDs: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] },
         },
-        required: ["account", "tokenID"],
+        required: ["account"],
         additionalProperties: false,
       },
       output: {

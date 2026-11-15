@@ -36,6 +36,12 @@ function makePID(account: string, tokenName: string, tokenID?: string): string {
   return `${a}-newapi-${t}`
 }
 
+/** Provider id rule for direct (openai) providers: <name>-direct. */
+function makeDirectPID(name: string): string {
+  const n = pidSanitize(name)
+  return `${n || "direct"}-direct`
+}
+
 /** The full user-visible provider name, e.g. "NewApi - wzw def". */
 function makeName(account: Account, tokenName: string): string {
   return `NewApi - ${siteHost(account.url)} ${tokenName}`
@@ -189,7 +195,10 @@ async function restore(ctx: PluginCtx): Promise<void> {
   const kept: PersistedProvider[] = []
   for (const p of stored) {
     try {
-      const key = await resolveKey(p.account, p.token.id, p.token.key, new AbortController().signal)
+      const isDirect = p.account.type === "openai"
+      const key = isDirect
+        ? p.account.token
+        : await resolveKey(p.account, p.token.id, p.token.key, new AbortController().signal)
       const models = (await fetchModels(p.account, key, new AbortController().signal))
         .filter((m) => p.modelIDs === null || p.modelIDs.includes(m.id))
         .map((m) => toModelInfo(Provider.ID.make(p.providerID), m.id, displayModelName(p.account, m)))
@@ -226,31 +235,44 @@ export default Plugin.define({
       },
 
       listModels: async (input) => {
-        const { account, tokenID } = input as { account: Account; tokenID: string }
+        const { account, tokenID } = input as { account: Account; tokenID?: string }
+        if (account.type === "openai") {
+          return { models: await fetchModels(account, account.token, new AbortController().signal) }
+        }
         const masked = await fetchTokens(account, new AbortController().signal)
         const token = masked.find((t) => t.id === tokenID)
         if (!token) return { models: [] }
-        const key = await resolveKey(account, tokenID, token.key, new AbortController().signal)
+        const key = await resolveKey(account, tokenID as string, token.key, new AbortController().signal)
         return { models: await fetchModels(account, key, new AbortController().signal) }
       },
 
       register: async (input) => {
         const { account, tokenID, modelIDs } = input as {
           account: Account
-          tokenID: string
+          tokenID?: string
           modelIDs: readonly string[] | null
         }
-        const tokens = await fetchTokens(account, new AbortController().signal)
-        const token = tokens.find((t) => t.id === tokenID)
-        if (!token) throw new Error(`token ${tokenID} not found`)
-
-        const key = await resolveKey(account, tokenID, token.key, new AbortController().signal)
+        let key: string
+        let providerID: string
+        let name: string
+        let token: TokenInfo
+        if (account.type === "openai") {
+          key = account.token
+          providerID = makeDirectPID(account.name)
+          name = account.name
+          token = { id: "", name: account.name, status: 1, key }
+        } else {
+          const tokens = await fetchTokens(account, new AbortController().signal)
+          token = tokens.find((t) => t.id === tokenID)!
+          if (!token) throw new Error(`token ${tokenID} not found`)
+          key = await resolveKey(account, tokenID as string, token.key, new AbortController().signal)
+          providerID = makePID(account.name, token.name, token.id)
+          name = makeName(account, token.name)
+        }
         const allModels = await fetchModels(account, key, new AbortController().signal)
         const chosen = modelIDs === null ? allModels : allModels.filter((m) => modelIDs.includes(m.id))
         if (chosen.length === 0) throw new Error("no models selected")
 
-        const providerID = makePID(account.name, token.name, token.id)
-        const name = makeName(account, token.name)
         const baseURL = normalizeBase(account)
         const pid = Provider.ID.make(providerID)
         const models = chosen.map((m) => toModelInfo(pid, m.id, displayModelName(account, m)))

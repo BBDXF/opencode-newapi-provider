@@ -1,0 +1,36 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install, typecheck and build
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Package dist
+        run: |
+          tar -czf opencode-newapi-provider-${{ github.ref_name }}.tar.gz dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: opencode-newapi-provider-*.tar.gz
+          generate_release_notes: true

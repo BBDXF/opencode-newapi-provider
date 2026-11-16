@@ -112,6 +112,11 @@ npm run build
    - **逐个挑选**：反复弹出带搜索的对话框，回车加入，Esc 完成
 4. 完成后 toast 提示 `已导入 <providerID>：N/M 个模型`，在 `/models` 里即可选用。
 
+### `/newapi-refresh` —— 手动刷新
+
+选择单个或全部已导入的 provider，重新获取完整 key 和模型列表。失败的 provider 保留上次缓存的模型。
+启动时先用缓存立即恢复，再在后台刷新一次。
+
 ### `/newapi-remove` —— 移除
 
 列出已导入的 provider，选择并确认后移除。
@@ -122,10 +127,11 @@ npm run build
 |------|------|
 | 列账户 | 读 `~/.config/newapi-accounts.json` |
 | 列 token | `GET {site}/api/token/`，头 `Authorization: {access_token}` + 可选 `New-Api-User` |
-| 还原 key | `GET {site}/api/token/{id}/key`，拼 `sk-` 前缀 |
+| 还原 key | `POST {site}/api/token/{id}/key`，拼 `sk-` 前缀 |
 | 列模型 | `GET {site}/v1/models`，头 `Authorization: Bearer {sk-key}` |
 | 注册 | `ctx.provider.transform` → `editor.add({ info, models })`，包用 `@opencode/ai/providers/openai-compatible` |
-| 持久化 | `ctx.storage.set("providers", …)`，`setup()` 时 `restore()` 重放 |
+| 持久化 | `ctx.storage.set("providers", …)`（含模型缓存），`setup()` 时恢复 |
+| 刷新 | 单个 provider transform 读取内存表，变更后 `ctx.provider.reload()` |
 
 Provider 命名规则（与脚本一致）：`<账户>-newapi-<token名>`，显示名 `NewApi - <站点> <token名>`。
 直接 provider（`type: "openai"`）命名规则：`<name>-direct`，显示名直接采用 `name`。

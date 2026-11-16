@@ -204,6 +204,49 @@ export default Plugin.define({
       }
     }
 
+    const runRefresh = async () => {
+      let providers: { providerID: string; name: string }[] = []
+      try {
+        providers = ((await rpc.listStored({})) as unknown as { providers: { providerID: string; name: string }[] }).providers
+      } catch (err) {
+        context.ui.toast.show({ title: "NewAPI", message: `读取失败: ${(err as Error).message}`, variant: "error" })
+        return
+      }
+      if (providers.length === 0) {
+        context.ui.toast.show({ title: "NewAPI", message: "尚未导入任何 provider", variant: "error" })
+        return
+      }
+      const ALL = "\u0000all"
+      const target = await context.ui.dialog.select({
+        title: "刷新已导入的 provider（重新拉取 key 与模型）",
+        placeholder: "搜索…",
+        options: [
+          { title: "全部刷新", value: ALL, description: `${providers.length} 个 provider` },
+          ...providers.map((p) => ({ title: p.name, value: p.providerID, description: p.providerID })),
+        ],
+      })
+      if (!target) return
+      try {
+        const result = (await rpc.refresh(target === ALL ? {} : { providerID: target })) as unknown as {
+          refreshed: number
+          failed: { providerID: string; error: string }[]
+        }
+        if (result.failed.length === 0) {
+          context.ui.toast.show({ title: "NewAPI", message: `已刷新 ${result.refreshed} 个 provider`, variant: "success" })
+        } else {
+          context.ui.toast.show({
+            title: "NewAPI",
+            message: `刷新成功 ${result.refreshed}，失败 ${result.failed.length}：${result.failed
+              .map((f) => `${f.providerID}: ${f.error}`)
+              .join("; ")}`,
+            variant: "error",
+          })
+        }
+      } catch (err) {
+        context.ui.toast.show({ title: "NewAPI", message: `刷新失败: ${(err as Error).message}`, variant: "error" })
+      }
+    }
+
     context.keymap.layer(() => ({
       mode: "global",
       commands: [
@@ -214,6 +257,13 @@ export default Plugin.define({
           slash: { name: "newapi", aliases: ["newapi-import"] },
           suggested: true,
           run: () => void runImport(),
+        },
+        {
+          id: "newapi.refresh",
+          title: "New API: 刷新已导入的 provider",
+          group: "New API",
+          slash: { name: "newapi-refresh" },
+          run: () => void runRefresh(),
         },
         {
           id: "newapi.remove",

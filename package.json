@@ -1,6 +1,6 @@
 {
   "name": "opencode-newapi-provider",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "OpenCode plugin that imports New API (One API) tokens as dynamic OpenAI-compatible providers, with interactive account/token/model selection.",
   "type": "module",
   "license": "MIT",

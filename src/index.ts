@@ -62,8 +62,13 @@ function displayModelName(account: Account, m: ModelInfo): string {
 /* HTTP                                                                */
 /* ------------------------------------------------------------------ */
 
-async function httpGetJSON(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<unknown> {
-  const res = await fetch(url, { method: "GET", headers, signal })
+async function httpJSON(
+  method: "GET" | "POST",
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<unknown> {
+  const res = await fetch(url, { method, headers, signal })
   if (!res.ok) {
     const body = await res.text().catch(() => "")
     throw new Error(`HTTP ${res.status} ${res.statusText}: ${body.slice(0, 300)}`)
@@ -83,7 +88,7 @@ async function fetchTokens(account: Account, signal: AbortSignal): Promise<Token
   const out: TokenInfo[] = []
   let page = 1
   for (;;) {
-    const json = (await httpGetJSON(`${base}/api/token/?p=${page}&size=100`, headers, signal)) as {
+    const json = (await httpJSON("GET", `${base}/api/token/?p=${page}&size=100`, headers, signal)) as {
       success?: boolean
       message?: string
       data?: unknown
@@ -112,7 +117,12 @@ async function resolveKey(account: Account, tokenID: string, masked: string, sig
 
   let key = masked
   if (key.includes("*")) {
-    const json = (await httpGetJSON(`${base}/api/token/${tokenID}/key`, headers, signal)) as { data?: { key?: string } }
+    const json = (await httpJSON("POST", `${base}/api/token/${tokenID}/key`, headers, signal)) as {
+      success?: boolean
+      message?: string
+      data?: { key?: string }
+    }
+    if (json.success === false) throw new Error(json.message ?? "New API returned success:false")
     key = json.data?.key ?? key
   }
   if (!key.startsWith("sk-")) key = `sk-${key}`
@@ -122,7 +132,7 @@ async function resolveKey(account: Account, tokenID: string, masked: string, sig
 /** Fetch the OpenAI-compatible model list for a resolved key. */
 async function fetchModels(account: Account, key: string, signal: AbortSignal): Promise<ModelInfo[]> {
   const baseURL = normalizeBase(account)
-  const json = (await httpGetJSON(`${baseURL}/models`, { Authorization: `Bearer ${key}` }, signal)) as {
+  const json = (await httpJSON("GET", `${baseURL}/models`, { Authorization: `Bearer ${key}` }, signal)) as {
     data?: readonly { id?: string; name?: string }[]
   }
   const rows = Array.isArray(json.data) ? json.data : []
@@ -140,7 +150,10 @@ interface PersistedProvider {
   name: string
   baseURL: string
   key: string
+  /** Selected model IDs; null means "every model the token can use". */
   modelIDs: readonly string[] | null
+  /** Last successfully fetched model list, used when the site is unreachable at startup. */
+  models?: readonly ModelInfo[]
 }
 
 const STORAGE_KEY = "providers"
@@ -151,7 +164,7 @@ async function loadStored(ctx: PluginCtx): Promise<PersistedProvider[]> {
   return raw as unknown as PersistedProvider[]
 }
 
-async function saveStored(ctx: PluginCtx, list: PersistedProvider[]): Promise<void> {
+async function saveStored(ctx: PluginCtx, list: readonly PersistedProvider[]): Promise<void> {
   await ctx.storage.set(STORAGE_KEY, list as unknown as Parameters<PluginCtx["storage"]["set"]>[1])
 }
 
@@ -159,91 +172,109 @@ function toModelInfo(providerID: Provider.ID, id: string, displayName: string): 
   return { ...Model.Info.default(providerID, Model.ID.make(id)), modelID: id as Model.ID, name: displayName }
 }
 
-/** Register (or replace) a provider inside OpenCode's live provider registry. */
-async function applyProvider(
-  ctx: PluginCtx,
-  entry: { providerID: string; name: string; baseURL: string; key: string; models: Model.Info[] },
-): Promise<void> {
-  await ctx.provider.transform((editor) => {
-    ;(editor as { add(input: unknown): void }).add({
-      info: {
-        ...Provider.Info.empty(Provider.ID.make(entry.providerID)),
-        name: entry.name,
-        activation: "enabled",
-        package: PACKAGE,
-        settings: {
-          setCacheKey: true,
-          headerTimeout: false,
-          chunkTimeout: 600000,
-          timeout: false,
-          baseURL: entry.baseURL,
-          apiKey: entry.key,
-        },
-      },
-      models: entry.models,
-    })
-  })
+function selectModels(all: readonly ModelInfo[], modelIDs: readonly string[] | null): ModelInfo[] {
+  return modelIDs === null ? [...all] : all.filter((m) => modelIDs.includes(m.id))
 }
 
-/**
- * Re-register every persisted provider on startup, so imports survive restarts.
- * Only providers whose token still resolves are kept; stale ones are dropped.
- */
-async function restore(ctx: PluginCtx): Promise<void> {
-  const stored = await loadStored(ctx)
-  if (stored.length === 0) return
-  const kept: PersistedProvider[] = []
-  for (const p of stored) {
-    try {
-      const isDirect = p.account.type === "openai"
-      const key = isDirect
-        ? p.account.token
-        : await resolveKey(p.account, p.token.id, p.token.key, new AbortController().signal)
-      const models = (await fetchModels(p.account, key, new AbortController().signal))
-        .filter((m) => p.modelIDs === null || p.modelIDs.includes(m.id))
-        .map((m) => toModelInfo(Provider.ID.make(p.providerID), m.id, displayModelName(p.account, m)))
-      if (models.length === 0) continue
-      await applyProvider(ctx, { providerID: p.providerID, name: p.name, baseURL: p.baseURL, key, models })
-      kept.push({ ...p, key })
-    } catch {
-      // Stale or unreachable — drop silently on startup.
-    }
-  }
-  if (kept.length !== stored.length) await saveStored(ctx, kept)
+/** Fetch a fresh key + model list for a stored provider. */
+async function fetchProvider(p: PersistedProvider, signal: AbortSignal): Promise<PersistedProvider> {
+  const key =
+    p.account.type === "openai" ? p.account.token : await resolveKey(p.account, p.token.id, p.token.key, signal)
+  const models = await fetchModels(p.account, key, signal)
+  return { ...p, key, models }
 }
-
-/* ------------------------------------------------------------------ */
-/* Plugin entry                                                        */
-/* ------------------------------------------------------------------ */
 
 export default Plugin.define({
   id: "opencode-newapi-provider",
   async setup(ctx) {
-    await restore(ctx)
+    /**
+     * Single source of truth for registered providers. The one provider transform
+     * below replays this map; every change mutates it and calls `ctx.provider.reload()`.
+     */
+    const active = new Map<string, PersistedProvider>()
+
+    await ctx.provider.transform((editor) => {
+      for (const p of active.values()) {
+        const pid = Provider.ID.make(p.providerID)
+        const models = selectModels(p.models ?? [], p.modelIDs).map((m) =>
+          toModelInfo(pid, m.id, displayModelName(p.account, m)),
+        )
+        if (models.length === 0) continue
+        editor.add({
+          info: {
+            ...Provider.Info.empty(pid),
+            name: p.name,
+            activation: "enabled",
+            package: PACKAGE,
+            settings: {
+              setCacheKey: true,
+              headerTimeout: false,
+              chunkTimeout: 600000,
+              timeout: false,
+              baseURL: p.baseURL,
+              apiKey: p.key,
+            },
+          },
+          models,
+        })
+      }
+    })
+
+    const persist = () => saveStored(ctx, [...active.values()])
+
+    /** Refresh stored providers (all, or one). Failures keep the cached models. */
+    const refresh = async (providerID?: string) => {
+      const targets = [...active.values()].filter((p) => !providerID || p.providerID === providerID)
+      const results = await Promise.allSettled(
+        targets.map((p) => fetchProvider(p, AbortSignal.timeout(30_000))),
+      )
+      const failed: { providerID: string; error: string }[] = []
+      let refreshed = 0
+      results.forEach((r, i) => {
+        const target = targets[i]!
+        if (r.status === "fulfilled") {
+          active.set(target.providerID, r.value)
+          refreshed++
+        } else {
+          failed.push({ providerID: target.providerID, error: String((r.reason as Error)?.message ?? r.reason) })
+        }
+      })
+      await persist()
+      await ctx.provider.reload()
+      return { refreshed, failed }
+    }
+
+    // Restore from storage using cached data immediately, then refresh in the
+    // background so a slow or offline site never blocks plugin startup.
+    for (const p of await loadStored(ctx)) active.set(p.providerID, p)
+    if (active.size > 0) {
+      await ctx.provider.reload()
+      void refresh().catch((err) => console.error("[newapi-provider] startup refresh failed", err))
+    }
 
     await ctx.rpc.register(NewApiRPC, {
       listAccounts: async (input) => {
         const file = (input as { accountsFile?: string }).accountsFile ?? ctx.options.accountsFile ?? ACCOUNTS_DEFAULT
-        const raw = await import("node:fs/promises").then((fs) => fs.readFile(file, "utf8"))
+        const raw = await import("node:fs/promises").then((fs) => fs.readFile(file as string, "utf8"))
         const parsed = JSON.parse(raw) as { accounts?: Account[] }
         return parsed.accounts ?? []
       },
 
       listTokens: async (input) => {
         const { account } = input as { account: Account }
-        return { tokens: await fetchTokens(account, new AbortController().signal) }
+        return { tokens: await fetchTokens(account, AbortSignal.timeout(30_000)) }
       },
 
       listModels: async (input) => {
         const { account, tokenID } = input as { account: Account; tokenID?: string }
+        const signal = AbortSignal.timeout(30_000)
         if (account.type === "openai") {
-          return { models: await fetchModels(account, account.token, new AbortController().signal) }
+          return { models: await fetchModels(account, account.token, signal) }
         }
-        const masked = await fetchTokens(account, new AbortController().signal)
-        const token = masked.find((t) => t.id === tokenID)
+        const token = (await fetchTokens(account, signal)).find((t) => t.id === tokenID)
         if (!token) return { models: [] }
-        const key = await resolveKey(account, tokenID as string, token.key, new AbortController().signal)
-        return { models: await fetchModels(account, key, new AbortController().signal) }
+        const key = await resolveKey(account, token.id, token.key, signal)
+        return { models: await fetchModels(account, key, signal) }
       },
 
       register: async (input) => {
@@ -252,43 +283,47 @@ export default Plugin.define({
           tokenID?: string
           modelIDs: readonly string[] | null
         }
-        let key: string
-        let providerID: string
-        let name: string
-        let token: TokenInfo
+        const signal = AbortSignal.timeout(30_000)
+        let entry: PersistedProvider
         if (account.type === "openai") {
-          key = account.token
-          providerID = makeDirectPID(account.name)
-          name = account.name
-          token = { id: "", name: account.name, status: 1, key }
+          entry = {
+            providerID: makeDirectPID(account.name),
+            account,
+            token: { id: "", name: account.name, status: 1, key: account.token },
+            name: account.name,
+            baseURL: normalizeBase(account),
+            key: account.token,
+            modelIDs,
+          }
         } else {
-          const tokens = await fetchTokens(account, new AbortController().signal)
-          token = tokens.find((t) => t.id === tokenID)!
+          const token = (await fetchTokens(account, signal)).find((t) => t.id === tokenID)
           if (!token) throw new Error(`token ${tokenID} not found`)
-          key = await resolveKey(account, tokenID as string, token.key, new AbortController().signal)
-          providerID = makePID(account.name, token.name, token.id)
-          name = makeName(account, token.name)
+          entry = {
+            providerID: makePID(account.name, token.name, token.id),
+            account,
+            token,
+            name: makeName(account, token.name),
+            baseURL: normalizeBase(account),
+            key: "",
+            modelIDs,
+          }
         }
-        const allModels = await fetchModels(account, key, new AbortController().signal)
-        const chosen = modelIDs === null ? allModels : allModels.filter((m) => modelIDs.includes(m.id))
+        entry = await fetchProvider(entry, signal)
+        const all = entry.models ?? []
+        const chosen = selectModels(all, modelIDs)
         if (chosen.length === 0) throw new Error("no models selected")
 
-        const baseURL = normalizeBase(account)
-        const pid = Provider.ID.make(providerID)
-        const models = chosen.map((m) => toModelInfo(pid, m.id, displayModelName(account, m)))
-
-        await applyProvider(ctx, { providerID, name, baseURL, key, models })
-
-        const stored = (await loadStored(ctx)).filter((p) => p.providerID !== providerID)
-        stored.push({ providerID, account, token, name, baseURL, key, modelIDs: modelIDs === null ? null : [...modelIDs] })
-        await saveStored(ctx, stored)
-
-        return { providerID, name, modelCount: models.length, total: allModels.length }
+        entry = { ...entry, modelIDs: modelIDs === null ? null : [...modelIDs] }
+        active.set(entry.providerID, entry)
+        await persist()
+        await ctx.provider.reload()
+        return { providerID: entry.providerID, name: entry.name, modelCount: chosen.length, total: all.length }
       },
 
+      refresh: async (input) => refresh((input as { providerID?: string }).providerID),
+
       listStored: async () => {
-        const stored = await loadStored(ctx)
-        const providers: StoredProvider[] = stored.map((p) => ({
+        const providers: StoredProvider[] = [...active.values()].map((p) => ({
           providerID: p.providerID,
           account: p.account,
           token: p.token,
@@ -301,16 +336,9 @@ export default Plugin.define({
 
       remove: async (input) => {
         const { providerID } = input as { providerID: string }
-        let removed = false
-        await ctx.provider.transform((editor) => {
-          const e = editor as { get(id: string): unknown; remove(id: string): void }
-          if (e.get(providerID)) {
-            e.remove(providerID)
-            removed = true
-          }
-        })
-        const stored = (await loadStored(ctx)).filter((p) => p.providerID !== providerID)
-        await saveStored(ctx, stored)
+        const removed = active.delete(providerID)
+        await persist()
+        await ctx.provider.reload()
         return { removed }
       },
     })

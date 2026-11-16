@@ -75,6 +75,16 @@ export interface StoredProvider {
   readonly baseURL: string
 }
 
+export interface RefreshInput {
+  /** Omit to refresh every imported provider. */
+  readonly providerID?: string
+}
+
+export interface RefreshOutput {
+  readonly refreshed: number
+  readonly failed: readonly { readonly providerID: string; readonly error: string }[]
+}
+
 export interface RemoveInput {
   readonly providerID: string
 }
@@ -241,6 +251,30 @@ export const NewApiRPC = Rpc.define({
           },
         },
         required: ["providers"],
+        additionalProperties: false,
+      },
+    },
+    refresh: {
+      input: {
+        type: "object",
+        properties: { providerID: { type: "string" } },
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          refreshed: { type: "number" },
+          failed: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { providerID: { type: "string" }, error: { type: "string" } },
+              required: ["providerID", "error"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["refreshed", "failed"],
         additionalProperties: false,
       },
     },

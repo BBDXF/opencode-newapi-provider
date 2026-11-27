@@ -26,7 +26,7 @@ export default Plugin.define({
     }
 
     const pickAccount = async (): Promise<Account | undefined> => {
-      const list = (await accounts()).filter((a) => a.type !== "openai")
+      const list = await accounts()
       if (list.length === 0) {
         context.ui.toast.show({
           title: "NewAPI",
@@ -37,12 +37,12 @@ export default Plugin.define({
       }
       if (list.length === 1) return list[0]
       return context.ui.dialog.select({
-        title: "选择 New API 账户",
+        title: "选择账户（New API 或 OpenAI 兼容）",
         placeholder: "搜索账户…",
         options: list.map((a) => ({
-          title: `${a.name ?? ""}  ${a.url}`,
+          title: `${a.type === "openai" ? "[OpenAI]" : "[NewAPI]"} ${a.name ?? ""}  ${a.url}`,
           value: a,
-          description: a.user ? `用户 ${a.user}` : undefined,
+          description: a.type === "openai" ? "直连 sk-key" : a.user ? `用户 ${a.user}` : "管理接口",
         })),
       })
     }
@@ -75,10 +75,10 @@ export default Plugin.define({
     const runImport = async () => {
       const kind = await context.ui.dialog.select({
         title: "导入 provider",
-        placeholder: "选择账户类型…",
+        placeholder: "选择来源…",
         options: [
-          { title: "New API 站点账户（access token）", value: "newapi" },
-          { title: "OpenAI 兼容地址（url + sk-key）", value: "openai" },
+          { title: "账户文件（自动识别 New API / OpenAI 兼容）", value: "file" },
+          { title: "手动输入 OpenAI 兼容地址（url + sk-key）", value: "manual" },
         ],
       })
       if (!kind) return
@@ -88,7 +88,7 @@ export default Plugin.define({
       let tokenID: string | undefined
       let listModelsArgs: { account: Account; tokenID?: string }
 
-      if (kind === "openai") {
+      if (kind === "manual") {
         const url = await context.ui.dialog.prompt({
           title: "基础 URL（OpenAI 兼容，可带 /v1）",
           placeholder: "https://api.example.com/v1",
@@ -108,11 +108,17 @@ export default Plugin.define({
         const picked = await pickAccount()
         if (!picked) return
         account = picked
-        const token = await pickToken(account)
-        if (!token) return
-        tokenName = token.name
-        tokenID = token.id
-        listModelsArgs = { account, tokenID }
+        if (account.type === "openai") {
+          tokenName = account.name
+          tokenID = undefined
+          listModelsArgs = { account }
+        } else {
+          const token = await pickToken(account)
+          if (!token) return
+          tokenName = token.name
+          tokenID = token.id
+          listModelsArgs = { account, tokenID }
+        }
       }
 
       let models: { id: string; name?: string }[] = []
@@ -174,9 +180,11 @@ export default Plugin.define({
     }
 
     const runRemove = async () => {
-      let providers: { providerID: string; name: string }[] = []
+      let providers: { providerID: string; name: string; origin?: "config" | "manual" }[] = []
       try {
-        providers = ((await rpc.listStored({})) as unknown as { providers: { providerID: string; name: string }[] }).providers
+        providers = ((await rpc.listStored({})) as unknown as {
+          providers: { providerID: string; name: string; origin?: "config" | "manual" }[]
+        }).providers
       } catch (err) {
         context.ui.toast.show({ title: "NewAPI", message: `读取失败: ${(err as Error).message}`, variant: "error" })
         return
@@ -188,7 +196,11 @@ export default Plugin.define({
       const target = await context.ui.dialog.select({
         title: "移除已导入的 provider",
         placeholder: "搜索…",
-        options: providers.map((p) => ({ title: p.name, value: p.providerID, description: p.providerID })),
+        options: providers.map((p) => ({
+          title: p.name,
+          value: p.providerID,
+          description: `${p.providerID}${p.origin === "config" ? "（配置）" : "（手动）"}`,
+        })),
       })
       if (!target) return
       const confirmed = await context.ui.dialog.confirm({
@@ -204,46 +216,33 @@ export default Plugin.define({
       }
     }
 
+    /**
+     * Rebuild every provider from the accounts file. The file decides which
+     * providers exist; the gateway's model list decides which models they have.
+     */
     const runRefresh = async () => {
-      let providers: { providerID: string; name: string }[] = []
       try {
-        providers = ((await rpc.listStored({})) as unknown as { providers: { providerID: string; name: string }[] }).providers
-      } catch (err) {
-        context.ui.toast.show({ title: "NewAPI", message: `读取失败: ${(err as Error).message}`, variant: "error" })
-        return
-      }
-      if (providers.length === 0) {
-        context.ui.toast.show({ title: "NewAPI", message: "尚未导入任何 provider", variant: "error" })
-        return
-      }
-      const ALL = "\u0000all"
-      const target = await context.ui.dialog.select({
-        title: "刷新已导入的 provider（重新拉取 key 与模型）",
-        placeholder: "搜索…",
-        options: [
-          { title: "全部刷新", value: ALL, description: `${providers.length} 个 provider` },
-          ...providers.map((p) => ({ title: p.name, value: p.providerID, description: p.providerID })),
-        ],
-      })
-      if (!target) return
-      try {
-        const result = (await rpc.refresh(target === ALL ? {} : { providerID: target })) as unknown as {
-          refreshed: number
+        const result = (await rpc.sync({})) as unknown as {
+          synced: number
+          kept: number
+          removed: string[]
+          providers: { providerID: string; name: string; modelCount: number; status: "synced" | "kept" }[]
           failed: { providerID: string; error: string }[]
         }
-        if (result.failed.length === 0) {
-          context.ui.toast.show({ title: "NewAPI", message: `已刷新 ${result.refreshed} 个 provider`, variant: "success" })
-        } else {
-          context.ui.toast.show({
-            title: "NewAPI",
-            message: `刷新成功 ${result.refreshed}，失败 ${result.failed.length}：${result.failed
-              .map((f) => `${f.providerID}: ${f.error}`)
-              .join("; ")}`,
-            variant: "error",
-          })
+        const lines = result.providers.map(
+          (p) => `${p.providerID}：${p.modelCount} 个模型${p.status === "kept" ? "（沿用上次缓存）" : ""}`,
+        )
+        if (result.removed.length > 0) lines.push(`已移除（配置中已删除）：${result.removed.join(", ")}`)
+        if (result.failed.length > 0) {
+          lines.push(...result.failed.map((f) => `${f.providerID} 失败：${f.error}`))
         }
+        context.ui.toast.show({
+          title: "NewAPI",
+          message: `同步 ${result.synced} 个 provider，保留 ${result.kept} 个\n${lines.join("\n")}`,
+          variant: result.failed.length > 0 ? "error" : "success",
+        })
       } catch (err) {
-        context.ui.toast.show({ title: "NewAPI", message: `刷新失败: ${(err as Error).message}`, variant: "error" })
+        context.ui.toast.show({ title: "NewAPI", message: `同步失败: ${(err as Error).message}`, variant: "error" })
       }
     }
 
@@ -252,22 +251,22 @@ export default Plugin.define({
       commands: [
         {
           id: "newapi.import",
-          title: "New API / OpenAI 兼容: 导入 provider",
+          title: "NewAPI: 导入 provider（账户文件或手填 URL）",
           group: "New API",
-          slash: { name: "newapi", aliases: ["newapi-import"] },
+          slash: { name: "newapi-import" },
           suggested: true,
           run: () => void runImport(),
         },
         {
           id: "newapi.refresh",
-          title: "New API: 刷新已导入的 provider",
+          title: "NewAPI: 按账户配置重建 provider 与模型",
           group: "New API",
           slash: { name: "newapi-refresh" },
           run: () => void runRefresh(),
         },
         {
           id: "newapi.remove",
-          title: "New API: 移除已导入的 provider",
+          title: "NewAPI: 移除已导入的 provider",
           group: "New API",
           slash: { name: "newapi-remove" },
           run: () => void runRemove(),

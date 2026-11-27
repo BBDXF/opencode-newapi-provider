@@ -73,6 +73,30 @@ export interface StoredProvider {
   readonly modelIDs: readonly string[] | null
   readonly name: string
   readonly baseURL: string
+  /** "config": rebuilt from the accounts file; "manual": imported by hand in the TUI. */
+  readonly origin?: "config" | "manual"
+}
+
+export interface SyncInput {
+  /** Accounts file to read. Defaults to the plugin's accounts file. */
+  readonly accountsFile?: string
+}
+
+export interface SyncProviderResult {
+  readonly providerID: string
+  readonly name: string
+  readonly modelCount: number
+  readonly total: number
+  /** "synced": rebuilt from the config; "kept": previous cache kept because the fetch failed. */
+  readonly status: "synced" | "kept"
+}
+
+export interface SyncOutput {
+  readonly synced: number
+  readonly kept: number
+  readonly removed: readonly string[]
+  readonly providers: readonly SyncProviderResult[]
+  readonly failed: readonly { readonly providerID: string; readonly error: string }[]
 }
 
 export interface RefreshInput {
@@ -275,6 +299,47 @@ export const NewApiRPC = Rpc.define({
           },
         },
         required: ["refreshed", "failed"],
+        additionalProperties: false,
+      },
+    },
+    sync: {
+      input: {
+        type: "object",
+        properties: { accountsFile: { type: "string" } },
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          synced: { type: "number" },
+          kept: { type: "number" },
+          removed: { type: "array", items: { type: "string" } },
+          providers: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                providerID: { type: "string" },
+                name: { type: "string" },
+                modelCount: { type: "number" },
+                total: { type: "number" },
+                status: { enum: ["synced", "kept"] },
+              },
+              required: ["providerID", "name", "modelCount", "total", "status"],
+              additionalProperties: false,
+            },
+          },
+          failed: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { providerID: { type: "string" }, error: { type: "string" } },
+              required: ["providerID", "error"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["synced", "kept", "removed", "providers", "failed"],
         additionalProperties: false,
       },
     },

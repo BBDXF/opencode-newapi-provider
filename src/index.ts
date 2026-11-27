@@ -154,6 +154,8 @@ interface PersistedProvider {
   modelIDs: readonly string[] | null
   /** Last successfully fetched model list, used when the site is unreachable at startup. */
   models?: readonly ModelInfo[]
+  /** "config": rebuilt from the accounts file; "manual": imported by hand in the TUI. */
+  origin?: "config" | "manual"
 }
 
 const STORAGE_KEY = "providers"
@@ -244,9 +246,121 @@ export default Plugin.define({
       return { refreshed, failed }
     }
 
+    /**
+     * Rebuild every provider from the accounts file: the file is the source of
+     * truth for which providers exist, and the gateway's model list is the
+     * source of truth for which models they offer.
+     *
+     * - config providers are re-fetched from scratch (key + models)
+     * - a provider whose fetch fails keeps its last known models ("kept")
+     * - providers no longer present in the file are dropped
+     * - manually imported providers are kept unless the file claims the same id
+     */
+    const sync = async (accountsFile?: string) => {
+      const file = accountsFile ?? ctx.options.accountsFile ?? ACCOUNTS_DEFAULT
+      const fs = await import("node:fs/promises")
+      const raw = await fs.readFile(file, "utf8")
+      const parsed = JSON.parse(raw) as { accounts?: Account[] }
+      const accounts = parsed.accounts ?? []
+      const signal = AbortSignal.timeout(60_000)
+
+      const fresh = new Map<string, PersistedProvider>()
+      const failed: { providerID: string; error: string }[] = []
+      const providers: { providerID: string; name: string; modelCount: number; total: number; status: "synced" | "kept" }[] = []
+
+      const build = async (entry: PersistedProvider, providerID: string) => {
+        try {
+          const built = await fetchProvider(entry, signal)
+          fresh.set(providerID, { ...built, origin: "config" })
+          providers.push({
+            providerID,
+            name: built.name,
+            modelCount: built.models?.length ?? 0,
+            total: built.models?.length ?? 0,
+            status: "synced",
+          })
+        } catch (err) {
+          failed.push({ providerID, error: String((err as Error)?.message ?? err) })
+          const previous = active.get(providerID)
+          if (previous) {
+            fresh.set(providerID, previous)
+            providers.push({
+              providerID,
+              name: previous.name,
+              modelCount: previous.models?.length ?? 0,
+              total: previous.models?.length ?? 0,
+              status: "kept",
+            })
+          }
+        }
+      }
+
+      for (const account of accounts) {
+        if (account.type === "openai") {
+          const providerID = makeDirectPID(account.name)
+          await build(
+            {
+              providerID,
+              account,
+              token: { id: "", name: account.name, status: 1, key: account.token },
+              name: account.name,
+              baseURL: normalizeBase(account),
+              key: account.token,
+              modelIDs: null,
+            },
+            providerID,
+          )
+          continue
+        }
+        let tokens: TokenInfo[] = []
+        try {
+          tokens = await fetchTokens(account, signal)
+        } catch (err) {
+          failed.push({ providerID: makePID(account.name, account.name), error: String((err as Error)?.message ?? err) })
+          continue
+        }
+        const enabled = tokens.filter((t) => t.status === 1)
+        const usable = enabled.length > 0 ? enabled : tokens
+        for (const token of usable) {
+          const providerID = makePID(account.name, token.name, token.id)
+          await build(
+            {
+              providerID,
+              account,
+              token,
+              name: makeName(account, token.name),
+              baseURL: normalizeBase(account),
+              key: "",
+              modelIDs: null,
+            },
+            providerID,
+          )
+        }
+      }
+
+      // Keep manually imported providers, unless the config file owns the same id.
+      for (const p of active.values()) {
+        if (p.origin === "manual" && !fresh.has(p.providerID)) fresh.set(p.providerID, p)
+      }
+
+      const removed = [...active.keys()].filter((id) => !fresh.has(id))
+      active.clear()
+      for (const [id, p] of fresh) active.set(id, p)
+      await persist()
+      await ctx.provider.reload()
+
+      return {
+        synced: providers.filter((p) => p.status === "synced").length,
+        kept: providers.filter((p) => p.status === "kept").length,
+        removed,
+        providers,
+        failed,
+      }
+    }
+
     // Restore from storage using cached data immediately, then refresh in the
     // background so a slow or offline site never blocks plugin startup.
-    for (const p of await loadStored(ctx)) active.set(p.providerID, p)
+    for (const p of await loadStored(ctx)) active.set(p.providerID, { ...p, origin: p.origin ?? "manual" })
     if (active.size > 0) {
       await ctx.provider.reload()
       void refresh().catch((err) => console.error("[newapi-provider] startup refresh failed", err))
@@ -313,7 +427,7 @@ export default Plugin.define({
         const chosen = selectModels(all, modelIDs)
         if (chosen.length === 0) throw new Error("no models selected")
 
-        entry = { ...entry, modelIDs: modelIDs === null ? null : [...modelIDs] }
+        entry = { ...entry, modelIDs: modelIDs === null ? null : [...modelIDs], origin: "manual" }
         active.set(entry.providerID, entry)
         await persist()
         await ctx.provider.reload()
@@ -321,6 +435,8 @@ export default Plugin.define({
       },
 
       refresh: async (input) => refresh((input as { providerID?: string }).providerID),
+
+      sync: async (input) => sync((input as { accountsFile?: string }).accountsFile),
 
       listStored: async () => {
         const providers: StoredProvider[] = [...active.values()].map((p) => ({
@@ -330,6 +446,7 @@ export default Plugin.define({
           modelIDs: p.modelIDs,
           name: p.name,
           baseURL: p.baseURL,
+          origin: p.origin ?? "manual",
         }))
         return { providers }
       },

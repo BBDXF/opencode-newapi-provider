@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/BBDXF/opencode-newapi-provider/actions/workflows/ci.yml/badge.svg)](https://github.com/BBDXF/opencode-newapi-provider/actions/workflows/ci.yml)
 
-An OpenCode v2 plugin that dynamically imports providers from your New API / One API accounts, making their models immediately available in `/models`. It also supports importing any direct OpenAI-compatible endpoint — a base `url` plus an `sk-key` with a custom display name — via TUI commands. Import and manage everything interactively with `/newapi`, and remove providers with `/newapi-remove`.
+An OpenCode v2 plugin that dynamically imports providers from your New API / One API accounts, making their models immediately available in `/models`. It also supports importing any direct OpenAI-compatible endpoint — a base `url` plus an `sk-key` with a custom display name — via TUI commands. Import with `/newapi-import`, refresh with `/newapi-refresh`, and remove providers with `/newapi-remove`.
 
 OpenCode 插件：从 **New API / One API** 站点，把你选中的 **account + token** 动态导入为
 OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用（在 `/models` 里可见、可选用）。
@@ -20,8 +20,8 @@ OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用�
 - **模型前缀**：模型名带 `[账户名]` 前缀，方便区分来源。
 - **持久化**：已导入的 provider 存入 OpenCode storage，重启后自动恢复。
 - **移除**：`/newapi-remove` 命令删除已导入的 provider。
-- **直接 OpenAI 兼容 provider**：`/newapi` 里可选「OpenAI 兼容地址（url + sk-key）」，直接导入
-  任意 OpenAI 兼容端点，无需 New API 管理接口。
+- **直接 OpenAI 兼容 provider**：`/newapi-import` 里可选「账户文件」中的 `type: "openai"` 条目，
+  或手填「OpenAI 兼容地址（url + sk-key）」，直接导入任意 OpenAI 兼容端点，无需 New API 管理接口。
 
 ## 安装
 
@@ -79,7 +79,7 @@ opencode plugin update        # 之后手动更新（裸 github: 规格装完固
 > （上游 issue `anomalyco/opencode#49704`）。本仓库因此把构建脚本命名为 `build:dist`。
 > 本地目录请用方式一/二，不受此限制。
 
-安装后 `/reload`（或 `opencode service restart`），输入 `/newapi` 开始导入。
+安装后 `/reload`（或 `opencode service restart`），输入 `/newapi-import` 开始导入。
 
 ### 编译（可选）
 
@@ -128,21 +128,29 @@ npm run build:dist   # 产物在 dist/，仅发布时用；exports 指向的是 
 
 ## 使用
 
-### `/newapi` —— 导入
+### `/newapi-import` —— 导入
 
-1. 选导入类型：
-   - **New API 站点账户（access token）**：走下面的 New API 管理接口流程
-   - **OpenAI 兼容地址（url + sk-key）**：输入基础 URL、API Key、显示名称后直接导入
-2. （New API 类型）选账户（多个账户时），再选 token（列表来自 `GET /api/token/`，自动过滤禁用项）
+1. 选来源：
+   - **账户文件（自动识别 New API / OpenAI 兼容）**：读取 `~/.config/newapi-accounts.json`，两类账户都能直接选
+   - **手动输入 OpenAI 兼容地址（url + sk-key）**：输入基础 URL、API Key、显示名称后直接导入
+2. （New API 类型）选 token（列表来自 `GET /api/token/`，自动过滤禁用项）；（OpenAI 兼容类型）跳过此步
 3. 选模型：
    - **全部导入**：一次导入该 token 的全部可用模型
    - **逐个挑选**：反复弹出带搜索的对话框，回车加入，Esc 完成
 4. 完成后 toast 提示 `已导入 <providerID>：N/M 个模型`，在 `/models` 里即可选用。
 
-### `/newapi-refresh` —— 手动刷新
+### `/newapi-refresh` —— 按配置重建（同步）
 
-选择单个或全部已导入的 provider，重新获取完整 key 和模型列表。失败的 provider 保留上次缓存的模型。
-启动时先用缓存立即恢复，再在后台刷新一次。
+以**账户文件为唯一依据**重建全部 provider：
+
+- 账户文件里有的账户 → 重新解析 key、重新拉取网关的模型列表（`GET {base}/models`），模型以网关返回为准；
+  - `type: "openai"`：一个账户生成一个 provider（`<name>-direct`）
+  - `type: "newapi"`：每个启用的 token 各生成一个 provider（`<账户>-newapi-<token名>`）
+- 账户文件里删掉的账户 → 对应 provider 一并移除
+- 抓取失败的 provider → 保留上次缓存的模型，并在提示里标出失败原因
+- 手动导入（不在账户文件里）的 provider → 保留，直到 `/newapi-remove`
+
+结束后提示每个 provider 的模型数量。启动时仍先用缓存恢复，再在后台刷新一次。
 
 ### `/newapi-remove` —— 移除
 

@@ -14,7 +14,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsup",
+    "build:dist": "tsup",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

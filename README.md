@@ -25,44 +25,71 @@ OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用�
 
 ## 安装
 
-插件是本地目录插件，把整个目录放到项目或全局的 `.opencode/plugins/` 下即可自动加载：
+OpenCode 自动发现的插件目录只有两个（v2.4.2 实测）：
+
+- **全局**：`~/.config/opencode/plugins/`
+- **项目**：`<项目根>/.opencode/plugins/`
+
+> 旧的 `~/.config/opencode/.opencode/plugins/` 已不再被加载，不要再用。
+
+插件目录内若有 `package.json` 的 `name` + `exports`（本仓库已配好），OpenCode 按 `exports`
+加载 `src/*.ts`，**无需 `npm install`、无需构建**（`@opencode/plugin` 由 OpenCode 运行时提供）。
+符号链接（`ln -s`）到该目录同样生效。
+
+### 方式一：放进全局插件目录（推荐）
 
 ```bash
-mkdir -p ~/.config/opencode/.opencode/plugins
+# ── 1a. 克隆公开仓库 ────────────────────────────────
+mkdir -p ~/.config/opencode/plugins
+git clone https://github.com/BBDXF/opencode-newapi-provider.git ~/.config/opencode/plugins/opencode-newapi-provider
 
-# ── 方式一：克隆公开仓库（推荐，便于升级）────────────────
-git clone https://github.com/BBDXF/opencode-newapi-provider.git
-cd opencode-newapi-provider
-npm install
-npm run build                 # 生成 dist/
-cd ..
-ln -s "$PWD/opencode-newapi-provider" ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
+# ── 1b. 或从 GitHub Release 下载（含源码与 dist，免编译）──
+# https://github.com/BBDXF/opencode-newapi-provider/releases 下载
+# opencode-newapi-provider-vX.Y.Z.tar.gz，解压到插件目录：
+#   mkdir -p ~/.config/opencode/plugins
+#   tar -xzf opencode-newapi-provider-v0.2.0.tar.gz -C ~/.config/opencode/plugins
 
-# ── 方式二：从 GitHub Release 下载构建产物（免编译）────────
-# 到 https://github.com/BBDXF/opencode-newapi-provider/releases 下载
-# opencode-newapi-provider-vX.Y.Z.tar.gz（已含 package.json + dist/ 构建产物），解压后链接：
-tar -xzf opencode-newapi-provider-v0.1.0.tar.gz     # 得到 opencode-newapi-provider/ 完整插件目录
-ln -s "$PWD/opencode-newapi-provider" ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
-
-# ── 方式三：把本地已有的插件目录链接过去 ────────────────
-# ln -s /path/to/opencode-newapi-provider ~/.config/opencode/.opencode/plugins/opencode-newapi-provider
+# ── 1c. 或把本地已有目录链接过去 ─────────────────────
+# ln -s /path/to/opencode-newapi-provider ~/.config/opencode/plugins/opencode-newapi-provider
 ```
 
-> 全局目录是 `~/.config/opencode/`；若用 `opencode serve` 起服务，插件放
-> 到服务所在项目根目录的 `.opencode/plugins/` 下。
+### 方式二：把路径写进全局配置（插件放在任意位置）
 
-然后 `/reload`（或重启），输入 `/newapi` 开始导入。
+```jsonc
+// ~/.config/opencode/opencode.json
+{
+  "plugins": ["/path/to/opencode-newapi-provider"]
+  // 相对路径以本配置文件所在目录为基准，也可写 file:///... ；条目必须是目录
+}
+```
+
+### 方式三：项目级
+
+把插件目录放到 `<项目根>/.opencode/plugins/` 下，只对该项目生效。
+用 `opencode serve` 起服务时同理，放服务所在项目根的 `.opencode/plugins/` 下。
+
+### 方式四：`opencode plugin add`（git / npm 包，可自动检查更新）
+
+```bash
+opencode plugin add github:BBDXF/opencode-newapi-provider
+opencode plugin update        # 之后手动更新（裸 github: 规格装完固定在当时的版本）
+```
+
+> 注意：包里**不能有名为 `build` 的 npm 脚本**，否则安装会在 OpenCode 的 git 依赖准备阶段失败
+> （上游 issue `anomalyco/opencode#49704`）。本仓库因此把构建脚本命名为 `build:dist`。
+> 本地目录请用方式一/二，不受此限制。
+
+安装后 `/reload`（或 `opencode service restart`），输入 `/newapi` 开始导入。
 
 ### 编译（可选）
 
-本地目录插件可直接加载 `src/*.ts`/`dist/*.js`。若要发布 npm，先构建：
+只有做类型检查、改代码或发布 npm 时才需要构建：
 
 ```bash
 npm install
-npm run build
+npm run typecheck
+npm run build:dist   # 产物在 dist/，仅发布时用；exports 指向的是 src/*.ts
 ```
-
-构建产物在 `dist/`，`package.json` 的 `exports` 指向 `dist/*.js`。
 
 ## 账户配置
 

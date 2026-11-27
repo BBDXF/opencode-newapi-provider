@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/BBDXF/opencode-newapi-provider/actions/workflows/ci.yml/badge.svg)](https://github.com/BBDXF/opencode-newapi-provider/actions/workflows/ci.yml)
 
-An OpenCode v2 plugin that dynamically imports providers from your New API / One API accounts, making their models immediately available in `/models`. It also supports importing any direct OpenAI-compatible endpoint — a base `url` plus an `sk-key` with a custom display name — via TUI commands. Import with `/newapi-import`, refresh with `/newapi-refresh`, and remove providers with `/newapi-remove`.
+An OpenCode v2 plugin that dynamically imports providers from your New API / One API accounts, making their models immediately available in `/models`. It also supports importing any direct OpenAI-compatible endpoint — a base `url` plus an `sk-key` with a custom display name — via TUI commands.
+
+Three commands, no more: `/newapi-import` (import), `/newapi-refresh` (**rebuild every provider from the accounts file** — the gateway's `/v1/models` response is the only source of truth for which models exist), and `/newapi-remove` (drop a provider).
 
 OpenCode 插件：从 **New API / One API** 站点，把你选中的 **account + token** 动态导入为
 OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用（在 `/models` 里可见、可选用）。
@@ -22,6 +24,11 @@ OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用�
 - **移除**：`/newapi-remove` 命令删除已导入的 provider。
 - **直接 OpenAI 兼容 provider**：`/newapi-import` 里可选「账户文件」中的 `type: "openai"` 条目，
   或手填「OpenAI 兼容地址（url + sk-key）」，直接导入任意 OpenAI 兼容端点，无需 New API 管理接口。
+- **配置驱动同步**：`/newapi-refresh` 以账户文件为唯一依据重建全部 provider；
+  模型清单**只认网关**返回的 `GET {base}/models`，不合并旧缓存。
+- **替换而非追加**：网关模型列表变化后，旧模型立即消失；账户文件里删掉的账户，其 provider 一并移除。
+- **失败保底**：网关不可达时该 provider 保留上次缓存的模型，并提示失败原因（不会因一次网络抖动清空模型）。
+- **来源可辨**：每条 provider 记录标记 `origin`（`config` / `manual`），手动导入的不被同步覆盖。
 
 ## 安装
 
@@ -47,7 +54,7 @@ git clone https://github.com/BBDXF/opencode-newapi-provider.git ~/.config/openco
 # https://github.com/BBDXF/opencode-newapi-provider/releases 下载
 # opencode-newapi-provider-vX.Y.Z.tar.gz，解压到插件目录：
 #   mkdir -p ~/.config/opencode/plugins
-#   tar -xzf opencode-newapi-provider-v0.2.0.tar.gz -C ~/.config/opencode/plugins
+#   tar -xzf opencode-newapi-provider-v0.3.0.tar.gz -C ~/.config/opencode/plugins
 
 # ── 1c. 或把本地已有目录链接过去 ─────────────────────
 # ln -s /path/to/opencode-newapi-provider ~/.config/opencode/plugins/opencode-newapi-provider
@@ -146,15 +153,29 @@ npm run build:dist   # 产物在 dist/，仅发布时用；exports 指向的是 
 - 账户文件里有的账户 → 重新解析 key、重新拉取网关的模型列表（`GET {base}/models`），模型以网关返回为准；
   - `type: "openai"`：一个账户生成一个 provider（`<name>-direct`）
   - `type: "newapi"`：每个启用的 token 各生成一个 provider（`<账户>-newapi-<token名>`）
-- 账户文件里删掉的账户 → 对应 provider 一并移除
+- 账户文件里删掉的账户 → 对应 provider 及其模型一并移除
 - 抓取失败的 provider → 保留上次缓存的模型，并在提示里标出失败原因
 - 手动导入（不在账户文件里）的 provider → 保留，直到 `/newapi-remove`
 
 结束后提示每个 provider 的模型数量。启动时仍先用缓存恢复，再在后台刷新一次。
 
+#### 常用操作
+
+| 目标 | 怎么做 |
+|------|--------|
+| 换掉一批模型 | 网关返回新的模型列表后执行 `/newapi-refresh`，旧模型自动消失（无需单独删除） |
+| 删掉某个 provider | 从 `~/.config/newapi-accounts.json` 里删掉该账户，再 `/newapi-refresh` → 对应 provider 与模型全部移除 |
+| 删掉手动导入的 provider | `/newapi-remove`（它不在账户文件里，同步不会动它） |
+| 强制清空一个抓取失败的 provider | 把它从账户文件里删掉再同步（失败时插件会保底保留缓存，不会自动清空） |
+
+> provider id 由账户 `name`（+ token 名）决定：改 `name` 等于「新建 + 删除」，旧 id 下的模型不会迁移过去，
+> 这样可以避免新旧两个 provider 同时存在、同名模型重复。
+>
+> 模型被替换或删除后，已经用旧模型 id 建立的会话会报 `Model unavailable`，需要重新选模型。
+
 ### `/newapi-remove` —— 移除
 
-列出已导入的 provider，选择并确认后移除。
+列出已导入的 provider（标注「配置」/「手动」来源），选择并确认后移除。
 
 ## 工作原理
 
@@ -163,13 +184,39 @@ npm run build:dist   # 产物在 dist/，仅发布时用；exports 指向的是 
 | 列账户 | 读 `~/.config/newapi-accounts.json` |
 | 列 token | `GET {site}/api/token/`，头 `Authorization: {access_token}` + 可选 `New-Api-User` |
 | 还原 key | `POST {site}/api/token/{id}/key`，拼 `sk-` 前缀 |
-| 列模型 | `GET {site}/v1/models`，头 `Authorization: Bearer {sk-key}` |
+| 列模型 | `GET {site}/v1/models`，头 `Authorization: Bearer {sk-key}`（**唯一的模型清单来源**） |
 | 注册 | `ctx.provider.transform` → `editor.add({ info, models })`，包用 `@opencode/ai/providers/openai-compatible` |
-| 持久化 | `ctx.storage.set("providers", …)`（含模型缓存），`setup()` 时恢复 |
+| 持久化 | `ctx.storage.set("providers", …)`（含模型缓存与 `origin` 标记），`setup()` 时恢复 |
 | 刷新 | 单个 provider transform 读取内存表，变更后 `ctx.provider.reload()` |
+| 同步 | 读账户文件 → 逐账户重建 → 重建整个内存表 → `ctx.provider.reload()`；文件中没有的 provider 被移除 |
 
 Provider 命名规则（与脚本一致）：`<账户>-newapi-<token名>`，显示名 `NewApi - <站点> <token名>`。
 直接 provider（`type: "openai"`）命名规则：`<name>-direct`，显示名直接采用 `name`。
+
+## 程序化调用（RPC）
+
+插件暴露 `newapi-provider` 命名空间的 RPC，其中 `sync` 与 `/newapi-refresh` 等价：
+
+```bash
+opencode api post /api/rpc/newapi-provider/sync --data '{"input":{}}'
+# 也可指定账户文件：{"input":{"accountsFile":"/path/to/accounts.json"}}
+```
+
+返回：
+
+```jsonc
+{
+  "synced": 2,          // 成功重建的 provider 数
+  "kept": 0,            // 抓取失败、沿用上次缓存的 provider 数
+  "removed": [],        // 已被移除的 provider id
+  "providers": [        // 每个 provider 的模型数量与状态（synced / kept）
+    { "providerID": "amd-cloud-direct", "name": "amd-cloud", "modelCount": 13, "total": 13, "status": "synced" }
+  ],
+  "failed": []          // [{ "providerID": "...", "error": "..." }]
+}
+```
+
+> 注意：HTTP 调用体要用 `{"input": {...}}` 包裹，直接 POST 裸对象会被 RPC 校验拒绝。
 
 ## 限制
 
@@ -178,6 +225,7 @@ Provider 命名规则（与脚本一致）：`<账户>-newapi-<token名>`，显�
 - 模型元数据（上下文窗口、成本等）沿用默认值；如需更精确信息可再对 models.dev 做富化。
 - 依赖 OpenCode v2 的插件与 TUI API（`@opencode/plugin`）。
 - 直接 provider 不走 New API 管理接口，因此不能从管理 API 拉取/还原 token；需直接提供完整的 `sk-` 密钥。
+- 同步不会删除「抓取失败」的 provider（保底保留缓存），要强制删除需从账户文件里移除该账户。
 
 ## License
 

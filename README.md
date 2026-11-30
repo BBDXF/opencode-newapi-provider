@@ -29,6 +29,8 @@ OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用�
 - **替换而非追加**：网关模型列表变化后，旧模型立即消失；账户文件里删掉的账户，其 provider 一并移除。
 - **失败保底**：网关不可达时该 provider 保留上次缓存的模型，并提示失败原因（不会因一次网络抖动清空模型）。
 - **来源可辨**：每条 provider 记录标记 `origin`（`config` / `manual`），手动导入的不被同步覆盖。
+- **codex 协议自动识别**：token（或直接账户）名含 `codex` → 走 Responses 协议的兼容包，
+  其余 → 走 Chat Completions 的兼容包（规则见下文「协议与 Provider 包」）。
 
 ## 安装
 
@@ -133,6 +135,53 @@ npm run build:dist   # 产物在 dist/，仅发布时用；exports 指向的是 
 
 > 若省略 `type`，按 `"newapi"` 处理，保持向后兼容。
 
+## 协议与 Provider 包（openai 兼容 vs codex）
+
+「openai 兼容」在 OpenCode v2 里其实是**两个不同的 provider 包**，它们决定发给网关的请求是哪个协议。
+插件只可能用到下面两个（`github-copilot`、`opencode` 之类内置 provider 的 `@opencode/ai/providers/openai/responses`
+是它们自己的，与本插件无关）：
+
+| 包名 | 协议 | 实际打到的端点 | 适合谁 |
+|------|------|----------------|--------|
+| `@opencode/ai/providers/openai-compatible` | Chat Completions（**openai 兼容，默认**） | `POST {baseURL}/chat/completions` | 绝大多数 New API 网关、自建 vLLM / Ollama / 各种转发站 |
+| `@opencode/ai/providers/openai-compatible-responses` | Open Responses（**codex 用**） | `POST {baseURL}/responses` | 只开 `/responses` 端点的上游，典型是 codex 系 token（模型只有 `gpt-5.x` codex、`codex-*` 这类） |
+
+`@opencode/ai/providers/openai-compatible/responses`（`openai-compatible` 下的子路径）是 `openai-compatible-responses`
+的别名，指向同一个模块（`export * from "../openai-compatible-responses.js"`），两种写法等价；
+本插件注册时写的是不带别名的顶层路径，日志 / `/api/provider` 里看到的就是 `openai-compatible-responses`。
+
+### 选择规则（插件侧，唯一依据是名字）
+
+判定发生在 `provider.transform` 注册 provider 的那一刻，只看名字、不看模型 id、不看配置里的协议字段：
+
+- **New API 账户**（`type` 省略或 `"newapi"`）：看 **token 名**，含 `codex`（不区分大小写）→ Responses 包
+- **直接 OpenAI 兼容账户**（`type: "openai"`）：看 **`name` 字段**，含 `codex` → Responses 包
+  （直接账户没有 token，插件拿 `name` 同时当 provider id、显示名和这里的判定名）
+- 其余一律用 Chat Completions 包
+
+判定结果不写入 storage，每次注册现算，所以改名后跑一次 `/newapi-refresh` 就换好协议，不用动别的地方。
+
+```bash
+# 确认生效：看每个 provider 实际挂的是哪个包
+opencode api get /api/provider | jq -r '.data[] | [.id, .package] | @tsv'
+# run-newapi-codex	@opencode/ai/providers/openai-compatible-responses
+# run-newapi-df	@opencode/ai/providers/openai-compatible
+```
+
+### 怎么改协议
+
+| 目标 | 做法 |
+|------|------|
+| 让某个 token 走 Responses | 在站点后台把 token 名改成含 `codex`（例如 `codex`、`gpt-codex`），再 `/newapi-refresh` |
+| 让某个 token 走 Chat Completions | 把 token 名里的 `codex` 去掉，再 `/newapi-refresh` |
+| 直接（`type: "openai"`）账户同理 | 改 `name` 字段（含/去掉 `codex`），再 `/newapi-refresh` |
+
+> 改名会改变 provider id（`<账户>-newapi-<token名>` / `<name>-direct`），等于**新建 + 删除**：
+> 旧 id 下的模型全部消失，已建会话需重新选模型。
+>
+> 反例说明规则边界：模型 id 里带 `codex`（例如 `gpt-5.3-codex`）**不会**触发 Responses 包 ——
+> 包只认 token / 账户名。若这类模型其实只走 `/responses`，请把 token 名改成含 `codex`。
+
 ## 使用
 
 ### `/newapi-import` —— 导入
@@ -156,10 +205,10 @@ npm run build:dist   # 产物在 dist/，仅发布时用；exports 指向的是 
 - 账户文件里删掉的账户 → 对应 provider 及其模型一并移除
 - 抓取失败的 provider → 保留上次缓存的模型，并在提示里标出失败原因
 - 手动导入（不在账户文件里）的 provider → 保留，直到 `/newapi-remove`
-- **协议按 token 名自动选择**：token 名含 `codex`（不区分大小写）→ 用
-  `@opencode/ai/providers/openai-compatible-responses`（Responses API，`POST {base}/responses`）；
-  其余 token → 默认 `@opencode/ai/providers/openai-compatible`（Chat Completions）。
-  codex 令牌不支持 Chat Completions，用错包会在调用时报错。
+- **协议按名字自动选择**（详见「协议与 Provider 包」）：token / 直接账户名含 `codex`（不区分大小写）→
+  `@opencode/ai/providers/openai-compatible-responses`（Responses，`POST {base}/responses`）；
+  其余 → `@opencode/ai/providers/openai-compatible`（Chat Completions，`POST {base}/chat/completions`）。
+  codex 上游通常不提供 Chat Completions，用错包会 `404` / `model not found`。
 
 结束后提示每个 provider 的模型数量。启动时仍先用缓存恢复，再在后台刷新一次。
 
@@ -189,7 +238,7 @@ npm run build:dist   # 产物在 dist/，仅发布时用；exports 指向的是 
 | 列 token | `GET {site}/api/token/`，头 `Authorization: {access_token}` + 可选 `New-Api-User` |
 | 还原 key | `POST {site}/api/token/{id}/key`，失败时回退 `GET`（部分 New API fork 只支持 GET），拼 `sk-` 前缀 |
 | 列模型 | `GET {site}/v1/models`，头 `Authorization: Bearer {sk-key}`（**唯一的模型清单来源**） |
-| 注册 | `ctx.provider.transform` → `editor.add({ info, models })`；包按 token 名选择：含 `codex` 用 `@opencode/ai/providers/openai-compatible-responses`，其余用 `@opencode/ai/providers/openai-compatible` |
+| 注册 | `ctx.provider.transform` → `editor.add({ info, models })`；包按名字选：含 `codex` → `openai-compatible-responses`（Responses），否则 `openai-compatible`（Chat Completions），见「协议与 Provider 包」 |
 | 持久化 | `ctx.storage.set("providers", …)`（含模型缓存与 `origin` 标记），`setup()` 时恢复 |
 | 刷新 | 单个 provider transform 读取内存表，变更后 `ctx.provider.reload()` |
 | 同步 | 读账户文件 → 逐账户重建 → 重建整个内存表 → `ctx.provider.reload()`；文件中没有的 provider 被移除 |
@@ -230,8 +279,9 @@ opencode api post /api/rpc/newapi-provider/sync --data '{"input":{}}'
 - 依赖 OpenCode v2 的插件与 TUI API（`@opencode/plugin`）。
 - 直接 provider 不走 New API 管理接口，因此不能从管理 API 拉取/还原 token；需直接提供完整的 `sk-` 密钥。
 - 同步不会删除「抓取失败」的 provider（保底保留缓存），要强制删除需从账户文件里移除该账户。
-- 协议选择只看 token 名：codex 令牌请让 token 名包含 `codex`，否则会被当成普通 Chat Completions provider。
-  改 token 名会改变 provider id（等于新建 + 删除）。
+- 协议选择只看名字（token 名 / 直接账户 `name`），**不看模型 id、也没有配置开关**：
+  codex 类 token 必须让名字里含 `codex`，否则会被当成 Chat Completions provider 并在调用时报错。
+  改名会改变 provider id（等于新建 + 删除），旧 id 下的模型不会迁移。
 
 ## License
 

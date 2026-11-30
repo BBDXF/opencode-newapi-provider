@@ -54,7 +54,7 @@ git clone https://github.com/BBDXF/opencode-newapi-provider.git ~/.config/openco
 # https://github.com/BBDXF/opencode-newapi-provider/releases 下载
 # opencode-newapi-provider-vX.Y.Z.tar.gz，解压到插件目录：
 #   mkdir -p ~/.config/opencode/plugins
-#   tar -xzf opencode-newapi-provider-v0.3.0.tar.gz -C ~/.config/opencode/plugins
+#   tar -xzf opencode-newapi-provider-v0.3.1.tar.gz -C ~/.config/opencode/plugins
 
 # ── 1c. 或把本地已有目录链接过去 ─────────────────────
 # ln -s /path/to/opencode-newapi-provider ~/.config/opencode/plugins/opencode-newapi-provider
@@ -156,6 +156,10 @@ npm run build:dist   # 产物在 dist/，仅发布时用；exports 指向的是 
 - 账户文件里删掉的账户 → 对应 provider 及其模型一并移除
 - 抓取失败的 provider → 保留上次缓存的模型，并在提示里标出失败原因
 - 手动导入（不在账户文件里）的 provider → 保留，直到 `/newapi-remove`
+- **协议按 token 名自动选择**：token 名含 `codex`（不区分大小写）→ 用
+  `@opencode/ai/providers/openai-compatible-responses`（Responses API，`POST {base}/responses`）；
+  其余 token → 默认 `@opencode/ai/providers/openai-compatible`（Chat Completions）。
+  codex 令牌不支持 Chat Completions，用错包会在调用时报错。
 
 结束后提示每个 provider 的模型数量。启动时仍先用缓存恢复，再在后台刷新一次。
 
@@ -183,9 +187,9 @@ npm run build:dist   # 产物在 dist/，仅发布时用；exports 指向的是 
 |------|------|
 | 列账户 | 读 `~/.config/newapi-accounts.json` |
 | 列 token | `GET {site}/api/token/`，头 `Authorization: {access_token}` + 可选 `New-Api-User` |
-| 还原 key | `POST {site}/api/token/{id}/key`，拼 `sk-` 前缀 |
+| 还原 key | `POST {site}/api/token/{id}/key`，失败时回退 `GET`（部分 New API fork 只支持 GET），拼 `sk-` 前缀 |
 | 列模型 | `GET {site}/v1/models`，头 `Authorization: Bearer {sk-key}`（**唯一的模型清单来源**） |
-| 注册 | `ctx.provider.transform` → `editor.add({ info, models })`，包用 `@opencode/ai/providers/openai-compatible` |
+| 注册 | `ctx.provider.transform` → `editor.add({ info, models })`；包按 token 名选择：含 `codex` 用 `@opencode/ai/providers/openai-compatible-responses`，其余用 `@opencode/ai/providers/openai-compatible` |
 | 持久化 | `ctx.storage.set("providers", …)`（含模型缓存与 `origin` 标记），`setup()` 时恢复 |
 | 刷新 | 单个 provider transform 读取内存表，变更后 `ctx.provider.reload()` |
 | 同步 | 读账户文件 → 逐账户重建 → 重建整个内存表 → `ctx.provider.reload()`；文件中没有的 provider 被移除 |
@@ -226,6 +230,8 @@ opencode api post /api/rpc/newapi-provider/sync --data '{"input":{}}'
 - 依赖 OpenCode v2 的插件与 TUI API（`@opencode/plugin`）。
 - 直接 provider 不走 New API 管理接口，因此不能从管理 API 拉取/还原 token；需直接提供完整的 `sk-` 密钥。
 - 同步不会删除「抓取失败」的 provider（保底保留缓存），要强制删除需从账户文件里移除该账户。
+- 协议选择只看 token 名：codex 令牌请让 token 名包含 `codex`，否则会被当成普通 Chat Completions provider。
+  改 token 名会改变 provider id（等于新建 + 删除）。
 
 ## License
 

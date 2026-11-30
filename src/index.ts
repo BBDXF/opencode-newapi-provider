@@ -4,6 +4,17 @@ import type { Account, ModelInfo, StoredProvider, TokenInfo } from "./rpc"
 
 const ACCOUNTS_DEFAULT = `${process.env.HOME ?? "/home/" + (process.env.USER ?? "user")}/.config/newapi-accounts.json`
 const PACKAGE = "@opencode/ai/providers/openai-compatible"
+const PACKAGE_RESPONSES = "@opencode/ai/providers/openai-compatible-responses"
+
+/**
+ * Codex keys only speak the Responses API (`/responses`); Chat Completions
+ * (`/chat/completions`) is not supported for them. Token names are the only
+ * reliable signal we have, so a token whose name contains "codex" gets the
+ * Responses package and everything else keeps the default one.
+ */
+function providerPackage(tokenName: string): string {
+  return /codex/i.test(tokenName) ? PACKAGE_RESPONSES : PACKAGE
+}
 
 /** The server plugin context type, inferred from `Plugin.define`. */
 type PluginCtx = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0]
@@ -117,10 +128,19 @@ async function resolveKey(account: Account, tokenID: string, masked: string, sig
 
   let key = masked
   if (key.includes("*")) {
-    const json = (await httpJSON("POST", `${base}/api/token/${tokenID}/key`, headers, signal)) as {
-      success?: boolean
-      message?: string
-      data?: { key?: string }
+    type KeyResponse = { success?: boolean; message?: string; data?: { key?: string } }
+    const url = `${base}/api/token/${tokenID}/key`
+    let json: KeyResponse
+    try {
+      json = (await httpJSON("POST", url, headers, signal)) as KeyResponse
+    } catch (err) {
+      // Some New API forks (e.g. custom-terra) only expose this route via GET.
+      try {
+        json = (await httpJSON("GET", url, headers, signal)) as KeyResponse
+      } catch (fallbackErr) {
+        const msg = (e: unknown) => String((e as Error)?.message ?? e)
+        throw new Error(`POST ${url}: ${msg(err)}; GET ${url}: ${msg(fallbackErr)}`)
+      }
     }
     if (json.success === false) throw new Error(json.message ?? "New API returned success:false")
     key = json.data?.key ?? key
@@ -207,7 +227,7 @@ export default Plugin.define({
             ...Provider.Info.empty(pid),
             name: p.name,
             activation: "enabled",
-            package: PACKAGE,
+            package: providerPackage(p.token.name),
             settings: {
               setCacheKey: true,
               headerTimeout: false,

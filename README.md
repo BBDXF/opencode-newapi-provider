@@ -56,7 +56,7 @@ git clone https://github.com/BBDXF/opencode-newapi-provider.git ~/.config/openco
 # https://github.com/BBDXF/opencode-newapi-provider/releases 下载
 # opencode-newapi-provider-vX.Y.Z.tar.gz，解压到插件目录：
 #   mkdir -p ~/.config/opencode/plugins
-#   tar -xzf opencode-newapi-provider-v0.3.1.tar.gz -C ~/.config/opencode/plugins
+#   tar -xzf opencode-newapi-provider-v0.3.2.tar.gz -C ~/.config/opencode/plugins
 
 # ── 1c. 或把本地已有目录链接过去 ─────────────────────
 # ln -s /path/to/opencode-newapi-provider ~/.config/opencode/plugins/opencode-newapi-provider

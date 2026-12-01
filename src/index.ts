@@ -386,6 +386,22 @@ export default Plugin.define({
       void refresh().catch((err) => console.error("[newapi-provider] startup refresh failed", err))
     }
 
+    // A server command reaches every client (web, desktop, TUI); GUI plugin
+    // bundles only load in the desktop app, not in a browser tab.
+    await ctx.command.transform((editor) => {
+      editor.add({
+        name: "newapi-sync",
+        description: "NewAPI: 按账户配置重建 provider 与模型",
+        execute: async () => {
+          const result = await sync()
+          console.log(
+            `[newapi-provider] sync: ${result.synced} synced, ${result.kept} kept, removed=[${result.removed.join(",")}]`,
+            result.failed,
+          )
+        },
+      })
+    })
+
     await ctx.rpc.register(NewApiRPC, {
       listAccounts: async (input) => {
         const file = (input as { accountsFile?: string }).accountsFile ?? ctx.options.accountsFile ?? ACCOUNTS_DEFAULT

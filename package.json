@@ -1,21 +1,24 @@
 {
   "name": "opencode-newapi-provider",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "OpenCode plugin that imports New API (One API) accounts as dynamic OpenAI-compatible providers, with config-driven sync (/newapi-refresh rebuilds every provider from the accounts file; the gateway model list is the only source of truth).",
   "type": "module",
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
-    "./tui": "./src/tui.tsx"
+    "./tui": "./src/tui.tsx",
+    "./gui-experimental": "./gui-dist/gui.cjs"
   },
   "files": [
     "src",
+    "gui-dist",
     "README.md"
   ],
   "scripts": {
     "build:dist": "tsup",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:gui": "tsup src/gui.ts --format cjs --out-dir gui-dist --no-config --target es2022 --external @opencode/plugin/gui --external @opencode/plugin/rpc --external effect --external @opencode/schema/rpc"
   },
   "dependencies": {
     "@opencode/plugin": "latest"

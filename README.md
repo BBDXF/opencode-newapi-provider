@@ -4,7 +4,7 @@
 
 An OpenCode v2 plugin that dynamically imports providers from your New API / One API accounts, making their models immediately available in `/models`. It also supports importing any direct OpenAI-compatible endpoint — a base `url` plus an `sk-key` with a custom display name — via TUI commands.
 
-Three commands, no more: `/newapi-import` (import), `/newapi-refresh` (**rebuild every provider from the accounts file** — the gateway's `/v1/models` response is the only source of truth for which models exist), and `/newapi-remove` (drop a provider).
+Commands: `/newapi-import` (import), `/newapi-refresh` (**rebuild every provider from the accounts file** — the gateway's `/v1/models` response is the only source of truth for which models exist), `/newapi-remove` (drop a provider), plus the server-side `/newapi-sync` that also works in the web UI.
 
 OpenCode 插件：从 **New API / One API** 站点，把你选中的 **account + token** 动态导入为
 OpenCode 的 provider，并把它支持的模型实时提供给 OpenCode 使用（在 `/models` 里可见、可选用）。
@@ -229,6 +229,20 @@ opencode api get /api/provider | jq -r '.data[] | [.id, .package] | @tsv'
 ### `/newapi-remove` —— 移除
 
 列出已导入的 provider（标注「配置」/「手动」来源），选择并确认后移除。
+
+### 在 Web / 桌面端使用
+
+| 客户端 | 可用命令 |
+|--------|----------|
+| 终端 TUI | `/newapi-import`、`/newapi-refresh`、`/newapi-remove`、`/newapi-sync` |
+| 桌面 App | 同上（通过 `./gui-experimental` 包，命令面板与输入框 `/` 菜单都有） |
+| 浏览器 Web | 仅 `/newapi-sync` |
+
+- `/newapi-sync` 是服务端命令，等价于 `/newapi-refresh`，但不弹提示：执行后刷新模型选择即可看到结果
+  （日志里有 `[newapi-provider] sync: …`），不会向模型发送任何消息。
+- OpenCode 只在桌面 App（Electron）里加载插件的 GUI 包，浏览器标签页不加载第三方插件界面，
+  所以 Web 端暂时只能用服务端命令；需要交互式导入/移除时请用终端或桌面 App。
+- 桌面 GUI 包是预编译的 `gui-dist/gui.cjs`，修改 `src/gui.ts` 后需执行 `npm run build:gui` 重新生成。
 
 ## 工作原理
 

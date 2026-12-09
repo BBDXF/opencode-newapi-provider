@@ -1,6 +1,6 @@
 {
   "name": "opencode-newapi-provider",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "OpenCode plugin that imports New API (One API) accounts as dynamic OpenAI-compatible providers, with config-driven sync (/newapi-refresh rebuilds every provider from the accounts file; the gateway model list is the only source of truth).",
   "type": "module",
   "license": "MIT",

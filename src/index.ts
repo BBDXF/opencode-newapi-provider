@@ -79,7 +79,18 @@ async function httpJSON(
   headers: Record<string, string>,
   signal: AbortSignal,
 ): Promise<unknown> {
-  const res = await fetch(url, { method, headers, signal })
+  try {
+    new URL(url)
+  } catch {
+    throw new Error(`请求地址无效：${url}（检查账户文件里的 url 是否多写、拼接了地址）`)
+  }
+  let res: Response
+  try {
+    res = await fetch(url, { method, headers, signal })
+  } catch (err) {
+    const cause = (err as { cause?: { message?: string } })?.cause?.message
+    throw new Error(`请求失败 ${url}：${cause ?? (err as Error)?.message ?? err}`)
+  }
   if (!res.ok) {
     const body = await res.text().catch(() => "")
     throw new Error(`HTTP ${res.status} ${res.statusText}: ${body.slice(0, 300)}`)
@@ -157,6 +168,20 @@ async function fetchModels(account: Account, key: string, signal: AbortSignal): 
   }
   const rows = Array.isArray(json.data) ? json.data : []
   return rows.filter((r) => typeof r?.id === "string" && r.id.length > 0).map((r) => ({ id: r.id!, name: r.name ?? r.id }))
+}
+
+/**
+ * Turn a thrown error into the contract's typed `failed` error so clients see
+ * the real reason instead of the opaque "RPC call failed" of an unhandled throw.
+ */
+function guard<I, O>(fn: (input: I) => Promise<O>) {
+  return async (input: I, context: { error: (type: "failed", message: string, data: Record<string, never>) => any }) => {
+    try {
+      return await fn(input)
+    } catch (err) {
+      return context.error("failed", String((err as Error)?.message ?? err), {})
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -403,19 +428,19 @@ export default Plugin.define({
     })
 
     await ctx.rpc.register(NewApiRPC, {
-      listAccounts: async (input) => {
+      listAccounts: guard(async (input: unknown) => {
         const file = (input as { accountsFile?: string }).accountsFile ?? ctx.options.accountsFile ?? ACCOUNTS_DEFAULT
         const raw = await import("node:fs/promises").then((fs) => fs.readFile(file as string, "utf8"))
         const parsed = JSON.parse(raw) as { accounts?: Account[] }
         return parsed.accounts ?? []
-      },
+      }),
 
-      listTokens: async (input) => {
+      listTokens: guard(async (input: unknown) => {
         const { account } = input as { account: Account }
         return { tokens: await fetchTokens(account, AbortSignal.timeout(30_000)) }
-      },
+      }),
 
-      listModels: async (input) => {
+      listModels: guard(async (input: unknown) => {
         const { account, tokenID } = input as { account: Account; tokenID?: string }
         const signal = AbortSignal.timeout(30_000)
         if (account.type === "openai") {
@@ -425,9 +450,9 @@ export default Plugin.define({
         if (!token) return { models: [] }
         const key = await resolveKey(account, token.id, token.key, signal)
         return { models: await fetchModels(account, key, signal) }
-      },
+      }),
 
-      register: async (input) => {
+      register: guard(async (input: unknown) => {
         const { account, tokenID, modelIDs } = input as {
           account: Account
           tokenID?: string
@@ -468,11 +493,11 @@ export default Plugin.define({
         await persist()
         await ctx.provider.reload()
         return { providerID: entry.providerID, name: entry.name, modelCount: chosen.length, total: all.length }
-      },
+      }),
 
-      refresh: async (input) => refresh((input as { providerID?: string }).providerID),
+      refresh: guard(async (input: unknown) => refresh((input as { providerID?: string }).providerID)),
 
-      sync: async (input) => sync((input as { accountsFile?: string }).accountsFile),
+      sync: guard(async (input: unknown) => sync((input as { accountsFile?: string }).accountsFile)),
 
       listStored: async () => {
         const providers: StoredProvider[] = [...active.values()].map((p) => ({

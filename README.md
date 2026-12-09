@@ -285,6 +285,13 @@ opencode api post /api/rpc/newapi-provider/sync --data '{"input":{}}'
 
 > 注意：HTTP 调用体要用 `{"input": {...}}` 包裹，直接 POST 裸对象会被 RPC 校验拒绝。
 
+## 排错
+
+- **提示 `RPC call failed`（旧版本）**：多半是账户文件里某个 `url` 写坏了（例如把两个地址拼在了一起：
+  `http://host-a192.168.2.19/llm/v1`）。v0.3.4 起会直接提示 `请求地址无效：…` 或 `请求失败 <url>：<原因>`；
+  `/newapi-refresh` 则会把该 provider 列为失败项，其余 provider 不受影响。
+- **`HTTP 429`**：站点限流（短时间内连续同步所致），稍等片刻再执行 `/newapi-refresh`；失败的 provider 会沿用缓存的模型。
+
 ## 限制
 
 - 运行时通过 `ctx.provider.transform` 注册的 provider 不写入 `opencode.json`，

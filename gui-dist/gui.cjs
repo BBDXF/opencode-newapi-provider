@@ -31,6 +31,7 @@ var NewApiRPC = import_rpc.Rpc.define({
   id: "newapi-provider",
   methods: {
     listAccounts: {
+      errors: { failed: { type: "object", properties: {}, additionalProperties: false } },
       input: {
         type: "object",
         properties: { accountsFile: { type: "string" } },
@@ -54,6 +55,7 @@ var NewApiRPC = import_rpc.Rpc.define({
       }
     },
     listTokens: {
+      errors: { failed: { type: "object", properties: {}, additionalProperties: false } },
       input: {
         type: "object",
         properties: {
@@ -96,6 +98,7 @@ var NewApiRPC = import_rpc.Rpc.define({
       }
     },
     listModels: {
+      errors: { failed: { type: "object", properties: {}, additionalProperties: false } },
       input: {
         type: "object",
         properties: {
@@ -137,6 +140,7 @@ var NewApiRPC = import_rpc.Rpc.define({
       }
     },
     register: {
+      errors: { failed: { type: "object", properties: {}, additionalProperties: false } },
       input: {
         type: "object",
         properties: {
@@ -189,6 +193,7 @@ var NewApiRPC = import_rpc.Rpc.define({
       }
     },
     refresh: {
+      errors: { failed: { type: "object", properties: {}, additionalProperties: false } },
       input: {
         type: "object",
         properties: { providerID: { type: "string" } },
@@ -213,6 +218,7 @@ var NewApiRPC = import_rpc.Rpc.define({
       }
     },
     sync: {
+      errors: { failed: { type: "object", properties: {}, additionalProperties: false } },
       input: {
         type: "object",
         properties: { accountsFile: { type: "string" } },

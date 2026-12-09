@@ -290,6 +290,10 @@ opencode api post /api/rpc/newapi-provider/sync --data '{"input":{}}'
 - **提示 `RPC call failed`（旧版本）**：多半是账户文件里某个 `url` 写坏了（例如把两个地址拼在了一起：
   `http://host-a192.168.2.19/llm/v1`）。v0.3.4 起会直接提示 `请求地址无效：…` 或 `请求失败 <url>：<原因>`；
   `/newapi-refresh` 则会把该 provider 列为失败项，其余 provider 不受影响。
+- **TUI / 网页里调用提示失败（旧版本）**：OpenCode 的插件按目录懒加载，服务（重）启动后，某个目录里**第一次** RPC
+  调用会返回 `rpc.unavailable`，网页版还因 `listAccounts` 把 `accountsFile` 设为必填而每次都 400。
+  v0.3.5 起客户端会自动重试（最多约 5 秒），`accountsFile` 也改为可选，并显示完整错误原因。
+  升级后请**重启服务**（`systemctl --user restart opencode`）并重开 TUI / 刷新网页，让新代码生效。
 - **`HTTP 429`**：站点限流（短时间内连续同步所致），稍等片刻再执行 `/newapi-refresh`；失败的 provider 会沿用缓存的模型。
 
 ## 限制

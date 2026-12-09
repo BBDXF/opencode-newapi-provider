@@ -125,7 +125,6 @@ export const NewApiRPC = Rpc.define({
       input: {
         type: "object",
         properties: { accountsFile: { type: "string" } },
-        required: ["accountsFile"],
         additionalProperties: false,
       },
       output: {
@@ -368,3 +367,37 @@ export const NewApiRPC = Rpc.define({
 })
 
 export type NewApiRPC = typeof NewApiRPC
+
+/**
+ * Clients throw plain `{ _tag: "RpcError", type, message }` objects, not `Error`
+ * instances, so `instanceof Error` and `String(err)` both lose the message.
+ */
+export function errorMessage(err: unknown): string {
+  if (err && typeof err === "object" && "message" in err) return String((err as { message: unknown }).message)
+  return String(err)
+}
+
+/** Plugins load lazily per directory, so the first RPC after a (re)start can race the registration. */
+const TRANSIENT = new Set(["rpc.unavailable", "rpc.method_not_found"])
+
+export async function withRetry<T>(fn: () => Promise<T>, attempts = 10, delayMs = 500): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn()
+    } catch (err) {
+      const type = (err as { type?: unknown } | null)?.type
+      if (attempt >= attempts || typeof type !== "string" || !TRANSIENT.has(type)) throw err
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+    }
+  }
+}
+
+/** Wraps every method of an RPC client with `withRetry`. */
+export function resilient<T extends object>(client: T): T {
+  return new Proxy(client, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver)
+      return typeof value === "function" ? (...args: unknown[]) => withRetry(() => value.apply(target, args)) : value
+    },
+  })
+}

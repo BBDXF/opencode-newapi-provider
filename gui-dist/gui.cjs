@@ -35,7 +35,6 @@ var NewApiRPC = import_rpc.Rpc.define({
       input: {
         type: "object",
         properties: { accountsFile: { type: "string" } },
-        required: ["accountsFile"],
         additionalProperties: false
       },
       output: {
@@ -276,15 +275,39 @@ var NewApiRPC = import_rpc.Rpc.define({
   },
   events: {}
 });
+function errorMessage(err) {
+  if (err && typeof err === "object" && "message" in err) return String(err.message);
+  return String(err);
+}
+var TRANSIENT = /* @__PURE__ */ new Set(["rpc.unavailable", "rpc.method_not_found"]);
+async function withRetry(fn, attempts = 10, delayMs = 500) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      const type = err?.type;
+      if (attempt >= attempts || typeof type !== "string" || !TRANSIENT.has(type)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+function resilient(client) {
+  return new Proxy(client, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      return typeof value === "function" ? (...args) => withRetry(() => value.apply(target, args)) : value;
+    }
+  });
+}
 
 // src/gui.ts
 function siteHost(url) {
   const base = url.replace(/\/+$/, "").replace(/\/v1$/, "");
   return base.replace(/^[a-z]+:\/\//i, "").replace(/^([^./]+).*$/i, "$1");
 }
-var errorOf = (err) => err instanceof Error ? err.message : String(err);
+var errorOf = errorMessage;
 var setup = (ctx) => {
-  const rpc = () => ctx.client.rpc(NewApiRPC);
+  const rpc = () => resilient(ctx.client.rpc(NewApiRPC));
   const accountsFile = ctx.options.accountsFile;
   const toast = (description, variant = "success") => ctx.toast.show({ title: "NewAPI", description, variant });
   const pickAccount = async () => {

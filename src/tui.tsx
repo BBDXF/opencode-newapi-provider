@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { NewApiRPC } from "./rpc"
+import { NewApiRPC, errorMessage, resilient } from "./rpc"
 import type { Account, TokenInfo } from "./rpc"
 
 const DEFAULT_ACCOUNTS_FILE = `${process.env.HOME ?? "/home/" + (process.env.USER ?? "user")}/.config/newapi-accounts.json`
@@ -13,14 +13,14 @@ function siteHost(url: string): string {
 export default Plugin.define({
   id: "opencode-newapi-provider.tui",
   setup(context) {
-    const rpc = context.client.rpc(NewApiRPC)
+    const rpc = resilient(context.client.rpc(NewApiRPC))
     const accountsFile = (context.options.accountsFile as string | undefined) ?? DEFAULT_ACCOUNTS_FILE
 
     const accounts = async (): Promise<Account[]> => {
       try {
         return ((await rpc.listAccounts({ accountsFile })) as unknown as Account[])
-      } catch {
-        context.ui.toast.show({ title: "NewAPI", message: `无法读取账户文件: ${accountsFile}`, variant: "error" })
+      } catch (err) {
+        context.ui.toast.show({ title: "NewAPI", message: `无法读取账户文件: ${accountsFile}（${errorMessage(err)}）`, variant: "error" })
         return []
       }
     }
@@ -52,7 +52,7 @@ export default Plugin.define({
       try {
         tokens = ((await rpc.listTokens({ account })) as unknown as { tokens: TokenInfo[] }).tokens
       } catch (err) {
-        context.ui.toast.show({ title: "NewAPI", message: `拉取 token 失败: ${(err as Error).message}`, variant: "error" })
+        context.ui.toast.show({ title: "NewAPI", message: `拉取 token 失败: ${errorMessage(err)}`, variant: "error" })
         return undefined
       }
       if (tokens.length === 0) {
@@ -125,7 +125,7 @@ export default Plugin.define({
       try {
         models = ((await rpc.listModels(listModelsArgs)) as unknown as { models: { id: string; name?: string }[] }).models
       } catch (err) {
-        context.ui.toast.show({ title: "NewAPI", message: `拉取模型失败: ${(err as Error).message}`, variant: "error" })
+        context.ui.toast.show({ title: "NewAPI", message: `拉取模型失败: ${errorMessage(err)}`, variant: "error" })
         return
       }
       if (models.length === 0) {
@@ -175,7 +175,7 @@ export default Plugin.define({
           variant: "success",
         })
       } catch (err) {
-        context.ui.toast.show({ title: "NewAPI", message: `导入失败: ${(err as Error).message}`, variant: "error" })
+        context.ui.toast.show({ title: "NewAPI", message: `导入失败: ${errorMessage(err)}`, variant: "error" })
       }
     }
 
@@ -186,7 +186,7 @@ export default Plugin.define({
           providers: { providerID: string; name: string; origin?: "config" | "manual" }[]
         }).providers
       } catch (err) {
-        context.ui.toast.show({ title: "NewAPI", message: `读取失败: ${(err as Error).message}`, variant: "error" })
+        context.ui.toast.show({ title: "NewAPI", message: `读取失败: ${errorMessage(err)}`, variant: "error" })
         return
       }
       if (providers.length === 0) {
@@ -212,7 +212,7 @@ export default Plugin.define({
         await rpc.remove({ providerID: target })
         context.ui.toast.show({ title: "NewAPI", message: `已移除 ${target}`, variant: "success" })
       } catch (err) {
-        context.ui.toast.show({ title: "NewAPI", message: `移除失败: ${(err as Error).message}`, variant: "error" })
+        context.ui.toast.show({ title: "NewAPI", message: `移除失败: ${errorMessage(err)}`, variant: "error" })
       }
     }
 
@@ -242,7 +242,7 @@ export default Plugin.define({
           variant: result.failed.length > 0 ? "error" : "success",
         })
       } catch (err) {
-        context.ui.toast.show({ title: "NewAPI", message: `同步失败: ${(err as Error).message}`, variant: "error" })
+        context.ui.toast.show({ title: "NewAPI", message: `同步失败: ${errorMessage(err)}`, variant: "error" })
       }
     }
 

@@ -1,5 +1,5 @@
 import { Command, Plugin } from "@opencode/plugin/gui"
-import { NewApiRPC } from "./rpc"
+import { NewApiRPC, errorMessage, resilient } from "./rpc"
 import type { Account, TokenInfo } from "./rpc"
 
 /** Strip a trailing `/v1`, then the scheme + leading host segment. */
@@ -8,10 +8,10 @@ function siteHost(url: string): string {
   return base.replace(/^[a-z]+:\/\//i, "").replace(/^([^./]+).*$/i, "$1")
 }
 
-const errorOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
+const errorOf = errorMessage
 
 const setup: Plugin.Setup = (ctx) => {
-  const rpc = () => ctx.client.rpc(NewApiRPC)
+  const rpc = () => resilient(ctx.client.rpc(NewApiRPC))
   // Undefined lets the server fall back to its default accounts file.
   const accountsFile = ctx.options.accountsFile as string | undefined
 
